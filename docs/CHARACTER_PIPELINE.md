@@ -90,6 +90,16 @@ them ~1.1 units below the feet. The rule that works:
 **Colour is baked per vertex, not textured.** The DS 8bpp palette path is
 fragile — after `glTexImage2D` + `glColorTableEXT` everything else in the scene
 rendered black, including geometry drawn before the character. Instead,
+## Attachment points (carried objects)
+
+The rig's own attachment nodes (`handslot.l`, `handslot.r`) are baked once per
+frame into `skeleton_hand.bin` (one v16 triple per frame), exposed as
+`skelHandPoint()`. A carried object takes that point, scales it by `SKEL_SCALE`,
+puts it through the same transform the character is drawn with
+(`glRotateYi(8192 - yaw)` then translate) and sits there — so it swings with
+the arm instead of hovering at a fixed offset. The same trick works for a
+weapon in the other hand: bake `handslot.r` alongside it.
+
 `glb2ds.py --texture` samples the atlas at each vertex UV and multiplies by a
 lambert term from the bind-pose normals, emitting one RGB15 per vertex. No
 texture, no palette, no VRAM, and the painted detail survives.
