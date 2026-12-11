@@ -106,13 +106,37 @@ python3 tools/glb2ds.py --char <rig>.glb --anim <anims>.glb --clip Walking_A \
 
 ## Attachment points (carried objects)
 
-The rig's own attachment nodes (`handslot.l`, `handslot.r`) are baked once per
-frame into `skeleton_hand.bin` (one v16 triple per frame), exposed as
-`skelHandPoint()`. A carried object takes that point, scales it by `SKEL_SCALE`,
-puts it through the same transform the character is drawn with
-(`glRotateYi(8192 - yaw)` then translate) and sits there — so it swings with
-the arm instead of hovering at a fixed offset. The same trick works for a
-weapon in the other hand: bake `handslot.r` alongside it.
+The DS has no runtime skeleton, so "parent an empty to a bone" is done at bake
+time. `glb2ds.py` writes the rig's own attachment node (`handslot.l`; `handslot.r`
+for the other hand) per frame into `skeleton_hand.bin`: 12 x s16 in 4.12 =
+three unit axis columns + a position, which is exactly libnds' `m4x3` layout.
+
+At runtime `skelHandMatrix(a, b, lerp, blend, &m)` interpolates between frames
+and eases toward the idle pose with the *same* lerp and blend the vertices use.
+The held object is then drawn **inside the character's own matrix**:
+
+```
+glPushMatrix();  translate/rotate/scale to the character
+  skelDraw(...);
+  glMultMatrix4x3(&m);      /* now in the hand's space: position AND rotation */
+  glTranslatef(hang...);    /* offset in the hand's own axes */
+  drawHeldThing();
+glPopMatrix(1);
+```
+
+Pitfalls this replaced:
+
+* Computing the hand's world position on the CPU and drawing the object
+  separately looked one frame behind, because the hand position ignored the
+  idle blend (the body eases between idle and walk; a hand taken from the pure
+  walk pose lags while starting/stopping). Anything attached must go through
+  the same lerp and blend as the mesh.
+* Position-only tracking gives no rotation, so the object never turns with the
+  wrist. Bake the full matrix.
+* Inside the character matrix everything is scaled by `SKEL_SCALE`, so
+  compensate (`0.32f / SKEL_SCALE`) when drawing a world-sized object.
+* The CPU-side hand position (`handWorld`) is still needed for gameplay (the
+  throw origin), but it must use the blended matrix too.
 
 `glb2ds.py --texture` samples the atlas at each vertex UV and multiplies by a
 lambert term from the bind-pose normals, emitting one RGB15 per vertex. No
