@@ -157,6 +157,47 @@ JUMPAIR (8, loops), JUMPLAND (8). The header gets a `skelClips[]` table
 * Cost: measured 60 fps (in-ROM meter) in the SCRIPT_LOOP stress run: walking,
   jumping, three poses blended, crate in hand.
 
+## The throw (an upper-body additive clip)
+
+The pack's `Throw` (Rig_Medium_General) is a full-body, RIGHT-handed overhand throw
+whose release is at ~0.68 s (hand speed peaks there). The crate rides the LEFT hand,
+and a full-body clip would also freeze the legs mid-walk, so it is used as an
+additive upper-body layer:
+
+* **Mirror it** (`+mirror` on the clip spec). With S = diag(-1,1,1) a mirrored pose is
+  every node's local transform `S*L*S` taken from the opposite-side bone: translation
+  (-x,y,z), quaternion (x,-y,-z,w), left/right tracks swapped. Exact when the rest
+  pose is mirror symmetric: check first (this rig: 0.03 deg worst case) rather than
+  assume. After baking, verify: mirrored left hand traces the original right hand's
+  arc (y 1.40 at t~0.64, then forward) and the last frame returns to the first.
+* **Lock the lower body** (`+lock`): hips, root and legs are frozen at their t=0 value
+  so the offset below the waist is exactly zero (otherwise the hip and spine shafts
+  part at the waist).
+* **Bake `THROWREF`** (1 frame, the clip's own first pose) and `THROW` (26 frames,
+  trimmed to 0.30-1.366 s: the first 0.3 s is slow wind-up that is pure input lag).
+  More frames than other clips because the whip is fast: linear vertex interpolation
+  between frames 0.07 s apart would visibly shrink the arm.
+* **Per-vertex upper-body mask** (`skeleton_mask.bin`): the share of each vertex's skin
+  weight on spine/chest/head/arm/hand bones, 0-255. Smooth at the waist for free
+  because skin weights already blend there.
+* **Runtime**: `pos += w * mask[v] * (THROW sample - THROWREF)`, applied after the
+  walk/idle/jump mix and before the snapshot dissolve; the hand matrix gets the same
+  offset (mask = 1). The offset is zero at both ends of the clip, so the layer needs no
+  fade-out, only a 5-frame ramp-in. Because it is an offset, it works while walking,
+  standing or in the air without any extra blending code.
+* **Timing**: `THROW_FRAMES 40` (clip played ~1.6x, ~0.67 s total), release on frame 15
+  (clip phase ~0.37 = the hand swinging through). B only starts the throw;
+  `releaseCrate()` runs on the release frame, after `updateItem()` so the crate is at
+  its hand position.
+* **The released crate must start exactly where the held one was drawn.**
+  `handWorld()` has to include the held offset (`HELD_OFF_*`, applied along the hand's
+  own axes like `glTranslatef` after `glMultMatrix4x3`). The old version used the bare
+  hand origin and the crate would jump ~0.2 units at the moment of release.
+* Test scenario knobs: `SCRIPT_B_AT`, `SCRIPT_HOLD` (grabs once, at start; it must not
+  re-grab every frame or the crate can never leave), `SCRIPT_LOOP` (walk, jump and
+  re-grab + throw forever). `tools/anim_sim.py` has throw scenarios: 2.4-2.8x steady
+  walk mean motion, the whip itself 1.15-1.27x the walk's fastest vertex.
+
 ## Attachment points (carried objects)
 
 The DS has no runtime skeleton, so "parent an empty to a bone" is done at bake
