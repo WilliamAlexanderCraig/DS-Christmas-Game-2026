@@ -90,6 +90,20 @@ them ~1.1 units below the feet. The rule that works:
 **Colour is baked per vertex, not textured.** The DS 8bpp palette path is
 fragile — after `glTexImage2D` + `glColorTableEXT` everything else in the scene
 rendered black, including geometry drawn before the character. Instead,
+## The canonical bake command (do not drop `--target-tris`)
+
+Every re-bake must pass `--target-tris 1900`. Without it the converter keeps all
+5,278 triangles, the DS silently drops everything past ~2,048 polygons, and the
+body (drawn after the hood and hands) disappears while the small pieces stay —
+exactly the "base mesh is invisible" report. `glb2ds.py` now exits with an error
+if the result exceeds 2,000 triangles. Re-bake, then `bin2s` the `.bin` files and
+`rm -rf build` before `make` (stale objects survive a data change).
+
+```
+python3 tools/glb2ds.py --char <rig>.glb --anim <anims>.glb --clip Walking_A \
+    --frames 18 --target-tris 1900 --texture texture/skeleton_texture.png --out ../projects/fieldtest
+```
+
 ## Attachment points (carried objects)
 
 The rig's own attachment nodes (`handslot.l`, `handslot.r`) are baked once per
