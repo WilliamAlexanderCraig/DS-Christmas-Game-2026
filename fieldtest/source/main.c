@@ -26,6 +26,7 @@
 #include "npc.h"
 #include "water.h"
 #include "grass.h"
+#include "tree.h"
 #include "gait.h"
 
 /* ---- tuning ------------------------------------------------------------------*/
@@ -34,8 +35,18 @@
 #define WALK_SPEED   0.030f  /* ~1.8 units/sec at 60fps */
 #define SPRINT_SPEED 0.050f  /* ~3.0 units/sec: 1.67x. Ramps in/out over ~10 frames (SPRINT_RAMP) */
 #define SPRINT_RAMP  410
-#define CAM_DIST     4.7f     /* camera distance behind the player (was 3.6) */
-#define CAM_HEIGHT   2.05f    /* and height above their feet (was 1.7); keeps the eye above the 2.2 fence */
+#define CAM_DIST     3.6f     /* camera distance behind the player, along the ground */
+#define CAM_HEIGHT   4.6f     /* and height above their feet: looks down at ~45 degrees (was 2.05 high, ~13 degrees) */
+#define CAM_FOLLOW_XZ 0.12f   /* how much of the gap to the player the camera closes each frame (a lerp: was 0.25) */
+#define CAM_FOLLOW_Y  0.08f   /* vertical follow is softer still, so jumps do not bob the picture */
+#define CAM_YAW_LERP_SHIFT 2  /* the view yaw closes 1/4 of the gap to the yaw you asked for each frame */
+#ifndef TREE_LOD_DIST
+#define TREE_LOD_DIST 9.5f    /* trees farther than this from the CAMERA are drawn as a sprite (units) */
+#endif
+#define TREE_FADE_R   1.7f    /* a crown this close to the camera->player line turns see-through (units) */
+#ifndef ITEM_FRICTION
+#define ITEM_FRICTION 0.90f   /* a crate on the ground keeps this fraction of its speed each frame */
+#endif
 #define CAM_TURN     300     /* camera orbit: 300 units/frame ~ 200 deg/s */
 #define FACE_TURN    819     /* character turn: 819 units/frame ~ 540 deg/s (3x the old 180) */
 #define PLAYER_R     0.22f
@@ -68,6 +79,7 @@ typedef struct {
 #define BF_HIDDEN 1          /* collides but is not drawn (an invisible collider) */
 #define BF_DOOR   2          /* the hinged door: NOT axis-aligned, see overlapsDoor() */
 #define BF_GRASS  4          /* the meadow floor: its top is one textured quad (grass.c) */
+#define BF_TREE   8          /* a tree trunk: drawn by drawTrees() (3D up close, a sprite far away) */
 
 #define NROCK 7              /* scattered boulders (solid) */
 #define NTREE 18             /* trees: a solid trunk here, a decorative crown in deco[] */
@@ -352,6 +364,7 @@ static SkelMix curMix;
 static const char *animName = "idle";
 
 static float ix, iy, iz, ivx, ivy, ivz;
+static float dbgX0, dbgZ0; static int dbgRelFrame, dbgStopFrame;      /* the crate's last throw, for the HUD (SCRIPT_DEBUG_ITEM) */
 static int held, itemRest;
 
 static float nx, nz;
@@ -381,7 +394,8 @@ static int eflash, eatkCool, edieTimer;
 
 static int frame;
 static float camX, camY, camZ;
-static int camYawI;
+static int camYawI;                  /* the yaw actually used (view AND movement): chases camYawGoal */
+static int camYawGoal;               /* the yaw the L/R buttons ask for */
 static float camDist = CAM_DIST;     /* the boom length actually used: shortened when a solid is in the way */
 
 static char msg[40];
@@ -398,7 +412,7 @@ static void respawn(void) {
     px = 0.0f; py = 0.0f; pz = 0.0f;
     vy = 0.0f; yawI = 16384; faceTarget = 16384; grounded = 1; jumpsLeft = 2;    /* facing west, out over the meadow */
     hp = MAX_HP; invuln = 60; standBox = -1;
-    camX = px; camY = py; camZ = pz; camYawI = yawI;
+    camX = px; camY = py; camZ = pz; camYawI = camYawGoal = yawI;
     walkPhase = 0.0f; walkBlend = 0; runPhase = 0.0f; sprintBlend = 0; sprintLatch = 0; latchMoved = 0; stillFrames = 0;
     airState = AIR_NONE; airT = 0; airBlend = 0; fadeW = 0; skelSetFade(0);
     throwing = 0; throwT = 0; throwReleaseNow = 0; attackPending = 0; skelSetOverlay(NULL, 0, 0);
@@ -641,8 +655,14 @@ static void updatePlayer(void) {
 
     /* LEFT/RIGHT orbit the camera; the character turns to face its movement.
        Nothing spins the world unless you ask it to. */
-    if (keys & KEY_LEFT)  camYawI = (camYawI - CAM_TURN) & 32767;
-    if (keys & KEY_RIGHT) camYawI = (camYawI + CAM_TURN) & 32767;
+    if (keys & KEY_LEFT)  camYawGoal = (camYawGoal - CAM_TURN) & 32767;
+    if (keys & KEY_RIGHT) camYawGoal = (camYawGoal + CAM_TURN) & 32767;
+    {   /* lerp the view yaw toward the goal along the SHORTER way round (units wrap at 32768) */
+        int d = (int)((camYawGoal - camYawI + 16384) & 32767) - 16384;
+        int step = d >> CAM_YAW_LERP_SHIFT;
+        if (step == 0) step = d;                         /* the last few units: just arrive */
+        camYawI = (camYawI + step) & 32767;
+    }
 
     float fx = (float)cosLerp(camYawI) / 4096.0f;
     float fz = (float)sinLerp(camYawI) / 4096.0f;
@@ -820,7 +840,8 @@ static void updateItem(void) {
             ivx *= 0.6f; ivz *= 0.6f;
         } else {
             ivy = 0.0f;
-            if (ivx * ivx + ivz * ivz < 0.00002f) { ivx = ivz = 0.0f; itemRest = 1; }
+            ivx *= ITEM_FRICTION; ivz *= ITEM_FRICTION;       /* rolling/sliding on a surface: friction */
+            if (ivx * ivx + ivz * ivz < 0.00002f) { ivx = ivz = 0.0f; itemRest = 1; dbgStopFrame = frame; }
         }
     }
     /* walls */
@@ -976,6 +997,7 @@ static void releaseCrate(void) {
     float fx = (float)cosLerp(yawI) / 4096.0f;
     float fz = (float)sinLerp(yawI) / 4096.0f;
     held = 0; itemRest = 0;                 /* ix, iy, iz are already the hand-held position */
+    dbgX0 = ix; dbgZ0 = iz; dbgRelFrame = frame; dbgStopFrame = 0;
     ivx = fx * 0.085f; ivz = fz * 0.085f; ivy = 0.055f;
     say("thrown", 50);
 }
@@ -1188,67 +1210,66 @@ static void drawDoor(void) {
     glPopMatrix(1);
 }
 
-/* View-frustum cull, horizontal planes only (the camera barely pitches). The camera looks
-   along (viewFx, viewFz) from (viewEyeX, viewEyeZ); the 60 deg vertical FOV at 4:3 gives a
-   horizontal half-angle of ~37.6 deg (tan 0.77), widened to 0.80 for safety. Anything whose
-   bounding circle (radius r) is wholly behind the eye or outside either side plane is not
-   submitted. The GPU would clip it anyway, but only after it had spent time transforming and
-   clipping every vertex; skipping it here costs two multiplies. */
-#define VIEW_TAN 0.80f
-static float viewEyeX, viewEyeY, viewEyeZ, viewFx, viewFz;
-static int inView(float x, float z, float r) {
-#if defined(SCRIPT_EYE_X) || defined(NO_FRUSTUM)
-    (void)x; (void)z; (void)r; return 1;
-#else
-    float dx = x - viewEyeX, dz = z - viewEyeZ;
-    float along = dx * viewFx + dz * viewFz;
-    float lat   = dz * viewFx - dx * viewFz;
-    if (lat < 0.0f) lat = -lat;
-    return along > -r && lat < along * VIEW_TAN + r * 1.3f;
+/* ---- the view frustum ----------------------------------------------------------------------
+   With the camera looking down at ~45 degrees the visible ground is a TRAPEZOID (wide at the near edge, narrow
+   far away), not the wedge a level camera sees, so the cull is a real frustum: five inward-pointing planes
+   through the eye (left, right, top, bottom, near), built once per frame in float, used as integers.
+   A box (or a sphere, as a cube of its radius) is outside if, for ANY plane, even its most-inside corner is
+   behind that plane: dist(centre) + |n|.halfSize < -slack. That test is exact for an axis-aligned box. */
+#define FR_TV 0.57735f                       /* tan(30 deg): the 60 deg vertical field of view */
+#ifndef FR_TH_SCALE
+#define FR_TH_SCALE 1.0f                     /* test mutant: <1 narrows the culled view so culling bites visibly */
 #endif
+#define FR_TH (FR_TV * 4.0f / 3.0f * FR_TH_SCALE)   /* horizontal: 4:3 */
+#define FR_SLACK 77                          /* 0.3 units of safety, 8.8 */
+static s32 vEx, vEy, vEz, vCx, vCz;          /* eye and look-at point, 8.8 */
+static s32 fpl[5][3], fplAbs[5][3];          /* plane normals (4.12) and their absolute values */
+
+static void setupFrustum(void) {
+    const float fxh = (float)cosLerp(camYawI) / 4096.0f, fzh = (float)sinLerp(camYawI) / 4096.0f;
+    const float dh = camDist, dy = 0.95f - CAM_HEIGHT;                 /* eye -> target, horizontal and vertical */
+    const float L = (float)sqrtf32(floattof32(dh * dh + dy * dy)) / 4096.0f;
+    const float Fx = fxh * dh / L, Fy = dy / L, Fz = fzh * dh / L;     /* forward (unit) */
+    const float Rx = -fzh, Rz = fxh;                                   /* right = forward x up, horizontal */
+    const float Ux = -fxh * Fy, Uy = fxh * Fx + fzh * Fz, Uz = -fzh * Fy;   /* up = right x forward */
+    const float KH = 0.79245f, KV = 0.86603f;                          /* 1/sqrt(1+tan^2) normalisers */
+    float n[5][3] = {
+        { (FR_TH * Fx - Rx) * KH, (FR_TH * Fy) * KH,        (FR_TH * Fz - Rz) * KH },   /* right side */
+        { (FR_TH * Fx + Rx) * KH, (FR_TH * Fy) * KH,        (FR_TH * Fz + Rz) * KH },   /* left side */
+        { (FR_TV * Fx - Ux) * KV, (FR_TV * Fy - Uy) * KV,   (FR_TV * Fz - Uz) * KV },   /* top */
+        { (FR_TV * Fx + Ux) * KV, (FR_TV * Fy + Uy) * KV,   (FR_TV * Fz + Uz) * KV },   /* bottom */
+        { Fx, Fy, Fz }                                                                   /* near */
+    };
+    for (int i = 0; i < 5; i++)
+        for (int k = 0; k < 3; k++) {
+            fpl[i][k] = (s32)(n[i][k] * 4096.0f);
+            fplAbs[i][k] = fpl[i][k] < 0 ? -fpl[i][k] : fpl[i][k];
+        }
 }
 
-/* the camera, in the same units (set once a frame by drawWorldBoxes) */
-static s32 vEx, vEy, vEz, vCx, vCz;       /* eye and look-at point, 8.8 */
-static s32 vFx, vFz;                      /* forward vector, 4.12 */
-
-/* Is a circle (centre, radius all 8.8) inside the view wedge?  Integer twin of inView(). */
-static int fxCircleInView(s32 cx, s32 cz, s32 r, s32 *alongOut) {
-    s32 dx = cx - vEx, dz = cz - vEz;
-    s32 along = (dx * vFx + dz * vFz) >> 12;
-    s32 lat   = (dz * vFx - dx * vFz) >> 12;
-    if (lat < 0) lat = -lat;
-    if (alongOut) *alongOut = along;
-    return along > -r && lat < ((along * 205) >> 8) + ((r * 333) >> 8);        /* tan 0.80, slack 1.3 */
-}
-
-/* Is any part of the box's footprint inside the view wedge?  The first version tested a circle of
-   radius (w+d)*0.355 round the centre: about HALF the true half-diagonal of a long thin box, so a
-   31-unit hedge was dropped while a third of it was still on screen. Now: a safe circle ((w+d)/2) first,
-   then, for long boxes, the exact test - a convex footprint is outside the view only if ALL its corners
-   are outside the SAME plane (behind the eye, left of the wedge, right of it). */
-static int fxBoxInView(const BoxFx *f) {
+/* Is any part of the box (centre c, half sizes h; all 8.8) inside the frustum? */
+static int fxAabbIn(s32 cx, s32 cy, s32 cz, s32 hx, s32 hy, s32 hz) {
 #if defined(SCRIPT_EYE_X) || defined(NO_FRUSTUM)
-    (void)f; return 1;
+    (void)cx; (void)cy; (void)cz; (void)hx; (void)hy; (void)hz; return 1;
 #else
-#ifdef OLD_BOX_CULL                                                   /* test mutant: the previous, wrong radius */
-    return fxCircleInView(f->cx, f->cz, (((f->hw + f->hd) * 182) >> 8) + 51, 0);
-#endif
-    if (!fxCircleInView(f->cx, f->cz, f->hw + f->hd + 51, 0)) return 0;
-    if (f->hw + f->hd < 768) return 1;                                /* small box: the circle is tight enough */
-    int behind = 0, left = 0, right = 0;
-    for (int c = 0; c < 4; c++) {
-        s32 dx = f->cx + ((c & 1) ? f->hw : -f->hw) - vEx;
-        s32 dz = f->cz + ((c & 2) ? f->hd : -f->hd) - vEz;
-        s32 along = (dx * vFx + dz * vFz) >> 12;
-        s32 lat   = (dz * vFx - dx * vFz) >> 12;                      /* signed: + is to one side */
-        s32 slack = ((along * 205) >> 8) + 102;
-        if (along < -51)  behind++;
-        if (lat >  slack) right++;
-        if (-lat > slack) left++;
+    const s32 dx = cx - vEx, dy = cy - vEy, dz = cz - vEz;
+    for (int i = 0; i < 5; i++) {
+        const s32 dist = (fpl[i][0] * dx + fpl[i][1] * dy + fpl[i][2] * dz) >> 12;
+        const s32 ext  = (fplAbs[i][0] * hx + fplAbs[i][1] * hy + fplAbs[i][2] * hz) >> 12;
+        if (dist + ext < -FR_SLACK) return 0;
     }
-    return !(behind == 4 || left == 4 || right == 4);
+    return 1;
 #endif
+}
+
+/* float-argument wrapper for the actors (door, pool, crate, NPCs, enemy): a tall box about 2 units high round (x, z) */
+static int inView(float x, float z, float r) {
+    const s32 rr = q8(r);
+    return fxAabbIn(q8(x), 256, q8(z), rr, 512, rr);
+}
+
+static int fxBoxInView(const BoxFx *f) {
+    return fxAabbIn(f->cx, (f->top + f->bot) >> 1, f->cz, f->hw, (f->top - f->bot) >> 1, f->hd);
 }
 
 /* Which faces point at the eye: bit 0 top, 1 +z, 2 +x, 3 -z, 4 -x, 5 bottom. The hardware would cull
@@ -1287,29 +1308,87 @@ static void drawBoxFx(const BoxFx *f, int mask) {
     glPopMatrix(1);
 }
 
-/* decorative solids that nothing collides with: the tree crowns and the flag (drawn from dfx[]) */
+/* decorative solids that nothing collides with: the flag on the hill (tree crowns are drawn by drawTrees) */
 static void drawDeco(void) {
     const s32 R = 17 * 256;
-    for (int i = 0; i < ndeco; i++) {
+    for (int i = 2 * NTREE; i < ndeco; i++) {
         const BoxFx *f = &dfx[i];
         s32 dx = f->cx - vCx, dz = f->cz - vCz;
         if (dx * dx + dz * dz > R * R) continue;
-        if (!fxCircleInView(f->cx, f->cz, 410, 0)) continue;
+        if (!fxBoxInView(f)) continue;
         int m = fxFaces(f);
         if (m) drawBoxFx(f, m);
     }
 }
 
+/* Trees. Close to the camera: the 3D tree (trunk + crown + top, up to 9 quads). Farther than TREE_LOD_DIST:
+   one textured quad that always faces the camera (tree.c). A crown that sits between the camera and the
+   player would hide them now the camera looks down, so those crowns are drawn see-through (alpha 9/31). */
+static void drawTrees(void) {
+    const s32 R17 = 17 * 256, LOD = (s32)(TREE_LOD_DIST * 256.0f);
+    const int sprites = treeOk();
+    int farL[NTREE], nFar = 0, nearL[NTREE], nNear = 0, fadeL[NTREE], nFade = 0;
+    const s32 ux = vCx - vEx, uz = vCz - vEz;                     /* eye -> player, ground plane */
+    const s64 L2 = (s64)ux * ux + (s64)uz * uz;
+    const s32 dropToTarget = q8(CAM_HEIGHT - 0.95f), fadeR = q8(TREE_FADE_R);
+    for (int i = 0; i < NTREE; i++) {
+        const BoxFx *t = &bfx[BX_TREE0 + i];
+        s32 dx = t->cx - vCx, dz = t->cz - vCz;
+        if (dx * dx + dz * dz > R17 * R17) continue;
+        if (!fxAabbIn(t->cx, 627, t->cz, 307, 627, 307)) continue;           /* the whole tree: 2.4 wide, 4.9 high */
+        s32 ex = t->cx - vEx, ey = 627 - vEy, ez = t->cz - vEz;
+        if (sprites && ex * ex + ey * ey + ez * ez > LOD * LOD) { farL[nFar++] = i; continue; }
+        nearL[nNear++] = i;
+        /* Does the line of sight (eye -> player) pass close to this tree at crown height? Take the point of the
+           segment nearest the trunk (t = 0 at the eye .. 256 at the player); if it is within TREE_FADE_R of the trunk and
+           higher than 2 units, the crown is in the way - or round the eye, which a short boom can put inside it. */
+        s64 along = (s64)ex * ux + (s64)ez * uz;
+        s32 t8 = (L2 <= 0 || along <= 0) ? 0 : (along >= L2 ? 256 : (s32)(along * 256 / L2));
+        s32 qx = vEx + ((ux * t8) >> 8), qz = vEz + ((uz * t8) >> 8);
+        s32 yc = vEy - ((dropToTarget * t8) >> 8);
+        s32 fx_ = t->cx - qx, fz_ = t->cz - qz;
+        if (fx_ * fx_ + fz_ * fz_ < fadeR * fadeR && yc > 512) fadeL[nFade++] = i;
+    }
+    for (int k = 0; k < nNear; k++) {                                          /* 3D trees */
+        const int i = nearL[k];
+        int fade = 0;
+        for (int j = 0; j < nFade; j++) if (fadeL[j] == i) fade = 1;
+        const BoxFx *t = &bfx[BX_TREE0 + i];
+        int m = fxFaces(t);
+        if (m) drawBoxFx(t, m);
+        if (fade) continue;                                                    /* crowns of faded trees come last */
+#ifndef DBG_NO_CROWN
+        for (int c = 0; c < 2; c++) { const BoxFx *cf = &dfx[2 * i + c]; int mm = fxFaces(cf); if (mm) drawBoxFx(cf, mm); }
+#endif
+    }
+    if (nFar) {                                                                /* sprites */
+        treeBillboardsBegin(-sinLerp(camYawI), cosLerp(camYawI));
+        for (int k = 0; k < nFar; k++) {
+            const int i = farL[k];
+            const int v = 27 + (i * 5) % 5;                                    /* a little brightness variety */
+            treeBillboard(bfx[BX_TREE0 + i].tx, bfx[BX_TREE0 + i].tz, RGB15(v, v, v));
+        }
+        treeBillboardsEnd();
+    }
+#ifdef DBG_NO_FADE
+    nFade = 0;
+#endif
+    if (nFade) {                                                               /* see-through crowns, after all the solid ones */
+        glPolyFmt(POLY_ALPHA(9) | POLY_CULL_BACK | POLY_ID(1));
+        for (int j = 0; j < nFade; j++)
+            for (int c = 0; c < 2; c++) { const BoxFx *cf = &dfx[2 * fadeL[j] + c]; int mm = fxFaces(cf); if (mm) drawBoxFx(cf, mm); }
+    }
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(0));
+}
+
 static void drawWorldBoxes(void) {
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(0));
     float cfx = (float)cosLerp(camYawI) / 4096.0f, cfz = (float)sinLerp(camYawI) / 4096.0f;
-    float eyeX = camX - cfx * camDist, eyeZ = camZ - cfz * camDist;
-    viewEyeX = eyeX; viewEyeZ = eyeZ; viewFx = cfx; viewFz = cfz;
-    viewEyeY = camY + CAM_HEIGHT;
-    vEx = q8(eyeX); vEz = q8(eyeZ); vEy = q8(viewEyeY); vCx = q8(camX); vCz = q8(camZ);
-    vFx = cosLerp(camYawI); vFz = sinLerp(camYawI);
+    vEx = q8(camX - cfx * camDist); vEz = q8(camZ - cfz * camDist); vEy = q8(camY + CAM_HEIGHT);
+    vCx = q8(camX); vCz = q8(camZ);
+    setupFrustum();
     for (int i = 0; i < NBOX; i++) {
-        if (boxes[i].flags & (BF_HIDDEN | BF_DOOR)) continue;       /* the door is drawn by drawDoor(): it turns */
+        if (boxes[i].flags & (BF_HIDDEN | BF_DOOR | BF_TREE)) continue;   /* the door turns (drawDoor); trees have a LOD (drawTrees) */
         const BoxFx *f = &bfx[i];
         s32 dx = f->cx - vCx, dz = f->cz - vCz;
         s32 reach = 17 * 256 + f->hw + f->hd;                       /* a safe bound on the half-diagonal */
@@ -1325,6 +1404,7 @@ static void drawWorldBoxes(void) {
         drawBoxFx(f, mask);
     }
     if (inView(DOOR_X, 0.0f, 1.6f)) drawDoor();
+    drawTrees();
     drawDeco();
 }
 
@@ -1345,7 +1425,7 @@ static void drawCoins(void) {
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(0));
     for (int i = 0; i < MAX_COINS; i++) {
         const Coin *c = &coins[i];
-        if (!c->on || !fxCircleInView(q8(c->x), q8(c->z), 77, 0)) continue;
+        if (!c->on || !fxAabbIn(q8(c->x), q8(c->y), q8(c->z), 77, 77, 77)) continue;
         float bob = c->rest ? (float)sinLerp((frame * 420 + i * 5000) & 32767) / 4096.0f * 0.035f : 0.0f;
         glPushMatrix();
         glTranslatef(c->x, c->y + bob, c->z);
@@ -1389,9 +1469,9 @@ static void drawScene(void) {
 }
 
 static void applyCamera(void) {
-    camX += (px - camX) * 0.25f;
-    camY += (py - camY) * 0.20f;
-    camZ += (pz - camZ) * 0.25f;
+    camX += (px - camX) * CAM_FOLLOW_XZ;
+    camY += (py - camY) * CAM_FOLLOW_Y;
+    camZ += (pz - camZ) * CAM_FOLLOW_XZ;
 
     float fx = (float)cosLerp(camYawI) / 4096.0f;
     float fz = (float)sinLerp(camYawI) / 4096.0f;
@@ -1494,7 +1574,7 @@ static u32 hudKey(int r) {
     case 21: return (u32)(frame >> 2);                    /* position: 15 times a second */
     case 22: return (u32)goalReached | ((u32)doorEverOpened << 1) | ((u32)(everKilled || coinCount) << 2);
     case 23: return (u32)gameFps;
-#if defined(SCRIPT_FUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY)
+#if defined(SCRIPT_FUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM)
     case 2: case 3: return (u32)(frame >> 2);
 #endif
     default: return 0;
@@ -1546,6 +1626,12 @@ static void hudPrint(int r) {
 #ifdef SCRIPT_DEBUG_DOOR
     case 2:  iprintf("\x1b[2;1H\x1b[37mdoor s%d t%3d ang%6d y%d  ", doorState, (int)(doorT * 100.0f), doorAng, (int)(py * 100.0f)); break;
     case 3:  iprintf("\x1b[3;1H\x1b[37mwater %s tex frame %d ", waterOk() ? "ok" : "FAILED", (frame / 6) % WATER_FRAMES); break;
+#elif defined(SCRIPT_DEBUG_ITEM)
+    case 2: {
+        float dd = (ix - dbgX0) * (ix - dbgX0) + (iz - dbgZ0) * (iz - dbgZ0);
+        int cm = (int)(((s64)sqrtf32(floattof32(dd)) * 100) >> 12);
+        iprintf("\x1b[2;1H\x1b[37mslid %d.%02d r%d f%d  ", cm / 100, cm % 100, itemRest, (dbgStopFrame ? dbgStopFrame : frame) - dbgRelFrame);
+        break; }
 #elif defined(SCRIPT_DEBUG_ENEMY)
     case 2:  iprintf("\x1b[2;1H\x1b[37me %d,%d s%d hp%d yaw%d   ", (int)(ex*10), (int)(ez*10), estate, ehp, (yawI*360)/32768); break;
 #endif
@@ -1621,8 +1707,8 @@ static void fuzzStep(void) {
         fuzzSprint = rnd16() & 1;
         if (rnd16() & 1) {                                   /* aim at something solid */
             const Box *tb = &boxes[rnd16() % BX_COUNT];
-            camYawI = angleOf(tb->cx - px, tb->cz - pz);
-        } else camYawI = rnd16() & 32767;
+            camYawI = camYawGoal = angleOf(tb->cx - px, tb->cz - pz);
+        } else camYawI = camYawGoal = rnd16() & 32767;
     }
     keys = fuzzMove ? KEY_UP : 0;
     if (fuzzSprint) keys |= KEY_Y;                           /* half the time at sprint speed */
@@ -1706,7 +1792,7 @@ static void initMeadow(void) {
     ndeco = 0;
     for (int i = 0; i < NTREE; i++) {
         float x = treePos[i][0], z = treePos[i][1];
-        boxes[BX_TREE0 + i] = (Box){ x, z, 0.55f, 0.55f, 2.7f, 2.7f, 104, 72, 46, 0 };         /* trunk: solid */
+        boxes[BX_TREE0 + i] = (Box){ x, z, 0.55f, 0.55f, 2.7f, 2.7f, 104, 72, 46, BF_TREE };         /* trunk: solid */
         float k = (float)((i * 7) % 5) * 0.05f;                                                 /* a little variety */
         deco[ndeco++] = (Box){ x, z, 2.3f, 2.3f, 4.0f, 1.3f, (u8)(52 + k * 80), (u8)(118 + k * 60), (u8)(62), 0 };   /* crown */
         deco[ndeco++] = (Box){ x, z, 1.4f, 1.4f, 4.9f, 0.9f, (u8)(66 + k * 80), (u8)(138 + k * 60), (u8)(74), 0 };   /* top */
@@ -1729,7 +1815,9 @@ int main(void) {
     npcInit();
     waterInit();
     grassInit();
+    treeInit();
     glEnable(GL_ANTIALIAS);
+    glEnable(GL_BLEND);                  /* without this the DS ignores polygon alpha (the see-through tree crowns) */
     glClearColor(20, 24, 40, 31);
     glClearPolyID(63);
     glClearDepth(0x7FFF);
@@ -1780,7 +1868,7 @@ int main(void) {
             ex = -30.0f; ez = -30.0f;      /* enemy out of shot */
 #endif
 #ifdef SCRIPT_CAMYAW
-            camYawI = SCRIPT_CAMYAW;                                /* e.g. 8192: profile view */
+            camYawI = camYawGoal = SCRIPT_CAMYAW;                                /* e.g. 8192: profile view */
 #endif
 #ifdef SCRIPT_HOLD
             if (frame < 5) held = 1;                              /* grab it once, so it can be thrown */
@@ -1806,6 +1894,9 @@ int main(void) {
 #endif
 #ifdef SCRIPT_B_AT
             if (frame == SCRIPT_B_AT) keys |= KEY_B;
+#endif
+#ifdef SCRIPT_RIGHT_FROM
+            if (frame >= SCRIPT_RIGHT_FROM && frame < SCRIPT_RIGHT_TO) keys |= KEY_RIGHT;      /* hold the camera-orbit button */
 #endif
 #ifdef SCRIPT_JUMP2_AT
             if (frame == SCRIPT_JUMP2_AT) keys |= KEY_A;

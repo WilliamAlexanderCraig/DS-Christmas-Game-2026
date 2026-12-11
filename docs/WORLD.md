@@ -144,3 +144,21 @@ vertex submit; `fl hud`; and `worst frame` (16.7 ms is one frame). Use it before
 * **What is left**: the player's skeleton is ~5 ms of the ~7-9 ms frame, and ~4 ms of that is the GPU chewing 1,900 vertices
   (CPU tricks cannot reduce it). A lower-poly re-bake (1,874 -> ~1,400 triangles) would save about 1 ms.
 * Re-checked: collision fuzz 0 bad in 126,800 frames; old-rule mutant 150 bad in 126,780.
+
+## Camera, tree LOD, crate friction
+* **Camera**: `CAM_DIST 3.6` (along the ground) and `CAM_HEIGHT 4.6` look down at ~45 degrees (was ~13), so the horizon is gone and the
+  visible ground ends ~14 units ahead. The follow is a lerp: `CAM_FOLLOW_XZ 0.12`, `CAM_FOLLOW_Y 0.08` (was 0.25/0.20), and the *view yaw*
+  chases the yaw the L/R buttons ask for (`camYawGoal`) by 1/4 of the gap per frame along the shorter way round. Movement uses the smoothed
+  yaw too, so the stick always matches what you see. Measured by scripting a 10-frame RIGHT hold: view 188 -> 207 -> 212 deg against a goal of 193 -> 213.
+* **Frustum**: the old horizontal wedge is wrong for a camera that looks down (the ground footprint is a trapezoid), so culling is a real
+  5-plane frustum (`setupFrustum`, `fxAabbIn`): a box is out if, for any plane, `dist(centre) + |n|.halfSize < -slack`. Exact for AABBs.
+  Checked 167,500 box/pose cases in Python (0 visible-but-culled, 81% culled) and 8 rendered poses culling on vs off (0 pixels differ);
+  a deliberately narrow frustum (`FR_TH_SCALE 0.45f`) is caught in 3 of them.
+* **Tree LOD**: beyond `TREE_LOD_DIST` (9.5 units from the CAMERA) a tree is one camera-facing quad (`tree.c`, a 64x128 1-bit-alpha
+  texture painted at start-up, 16 KB) instead of trunk + crown + top (up to 9 quads). The trunk's collision box is unchanged.
+  `treeOk()` is 0 if the texture does not fit and every tree stays 3D. Worst frame in the tree area 10.3 -> 7.9 ms.
+* **See-through crowns**: with the camera this high a crown can sit between the camera (or round it) and the player. Any crown the
+  eye->player line passes within `TREE_FADE_R` of, at crown height, is drawn at alpha 9/31. **The DS ignores polygon alpha unless
+  `glEnable(GL_BLEND)` is on**: without it the "see-through" crown was an opaque slab filling the screen.
+* **Crate friction**: a crate on a surface keeps `ITEM_FRICTION 0.90` of its speed per frame. Thrown from the same spot it used to slide
+  12.5 units (to the hedge, 364 frames); now 2.75 units in total and stops 54 frames (0.9 s) after release.
