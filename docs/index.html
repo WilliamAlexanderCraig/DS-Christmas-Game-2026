@@ -8,105 +8,63 @@
   :root { color-scheme: dark; }
   * { box-sizing: border-box; }
   body {
-    margin: 0; min-height: 100vh; background: #0d0f12; color: #e8eaed;
-    font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
-    display: flex; flex-direction: column; align-items: center; padding: 16px;
+    margin: 0; min-height: 100vh; background: #0b0e12; color: #e8eaed;
+    font: 15px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif;
+    display: grid; place-items: center; padding: 32px 20px;
   }
-  header { text-align: center; margin-bottom: 12px; }
-  h1 { font-size: 18px; font-weight: 600; margin: 0 0 4px; letter-spacing: .02em; }
-  p.sub { margin: 0; color: #8b9199; font-size: 12px; }
-  #frame {
-    width: 512px; max-width: 100%; aspect-ratio: 2 / 3;
-    background: #101418; border: 1px solid #1f242b; border-radius: 10px; overflow: hidden;
+  main { width: 100%; max-width: 560px; }
+  h1 { font-size: 26px; margin: 0 0 6px; letter-spacing: .01em; }
+  .sub { color: #8b9199; margin: 0 0 24px; }
+  .play {
+    display: inline-flex; align-items: center; gap: 10px;
+    background: #1f6feb; color: #fff; text-decoration: none; font-weight: 600;
+    padding: 13px 22px; border-radius: 10px; border: 1px solid #2f81f7;
   }
-  #game { width: 100%; height: 100%; }
-  footer { margin-top: 12px; color: #8b9199; font-size: 12px; text-align: center; max-width: 512px; }
-  kbd {
-    background: #1b2027; border: 1px solid #2b323b; border-bottom-width: 2px;
-    border-radius: 4px; padding: 1px 5px; font: 11px ui-monospace, monospace; color: #cfd6de;
-  }
-  #hint { margin-top: 8px; font-size: 11px; color: #6b7480; }
+  .play:hover { background: #2f81f7; }
+  .hint { color: #8b9199; font-size: 13px; margin: 12px 0 28px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .08em; color: #6b7480; margin: 0 0 10px; }
+  ul { list-style: none; padding: 0; margin: 0 0 26px; }
+  li { border-top: 1px solid #1b2027; }
+  li:last-child { border-bottom: 1px solid #1b2027; }
+  li a { display: flex; justify-content: space-between; gap: 12px; padding: 11px 2px;
+         color: #cfd6de; text-decoration: none; }
+  li a:hover { color: #fff; }
+  li span.size { color: #6b7480; font-variant-numeric: tabular-nums; }
+  footer { color: #5c6572; font-size: 12px; line-height: 1.7; }
+  footer a { color: #7d8896; }
+  kbd { background:#1b2027; border:1px solid #2b323b; border-bottom-width:2px; border-radius:4px;
+        padding:1px 5px; font:11px ui-monospace, monospace; color:#cfd6de; }
 </style>
 </head>
 <body>
-  <header>
-    <h1>Christmas 2026 — playtest build</h1>
-    <p class="sub">Nintendo DS homebrew · runs in the browser (DeSmuME/WASM)</p>
-  </header>
+<main>
+  <h1>Christmas 2026</h1>
+  <p class="sub">A Nintendo DS homebrew game, running in your browser.</p>
 
-  <div id="frame"><div id="game"></div></div>
+  <a class="play" href="./player/">▶ Play in browser</a>
+  <p class="hint">
+    The ROM loads automatically. Click the screen once to focus, then
+    <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> move ·
+    <kbd>X</kbd> A · <kbd>Z</kbd> B · <kbd>Enter</kbd> START ·
+    click the bottom screen for touch.
+  </p>
+
+  <h2>Download the ROMs</h2>
+  <ul>
+    <li><a href="christmas.nds" download><span>christmas.nds</span> <span class="size">the game</span></a></li>
+    <li><a href="shapes3d.nds" download><span>shapes3d.nds</span> <span class="size">3D demo</span></a></li>
+    <li><a href="platformer_chase.nds" download><span>platformer_chase.nds</span> <span class="size">platformer · chase cam</span></a></li>
+    <li><a href="platformer_side.nds" download><span>platformer_side.nds</span> <span class="size">platformer · side cam</span></a></li>
+  </ul>
 
   <footer>
-    <kbd>↑</kbd><kbd>↓</kbd><kbd>←</kbd><kbd>→</kbd> d-pad ·
-    <kbd>X</kbd> A · <kbd>Z</kbd> B · <kbd>Enter</kbd> START ·
-    <kbd>Backspace</kbd> SELECT · click the screens for the touchscreen
+    Built in C with <a href="https://libnds.devkitpro.org/">libnds</a> / devkitARM, played on real
+    hardware from a <a href="https://github.com/LNH-team/dspico">DSpico</a> flashcart.<br>
+    Browser playback by <a href="https://github.com/josepilas/pilas-melonds">pilas-melonDS</a>, a
+    WebAssembly build of <a href="https://melonds.kuribo64.net/">melonDS</a> (GPL-3.0), vendored
+    unmodified. Its built-in FreeBIOS handles DS boot, so no BIOS dumps are needed here.<br>
+    Source: <a href="https://github.com/WilliamAlexanderCraig/DS-Christmas-Game-2026">github.com/WilliamAlexanderCraig/DS-Christmas-Game-2026</a>
   </footer>
-  <div id="hint">loading emulator core…</div>
-
-<script src="coi-serviceworker.js"></script>
-<script>
-  EJS_player        = '#game';
-  // desmume needs no BIOS (it emulates the firmware); melonds requires dumps.
-  EJS_core          = 'desmume';
-  EJS_gameUrl       = 'christmas.nds';
-  EJS_gameName      = 'Christmas 2026';
-  EJS_pathtodata    = 'https://cdn.emulatorjs.org/stable/data/';
-  EJS_startOnLoaded = true;
-  EJS_language      = 'en-US';
-  EJS_volume        = 0;
-
-  window.addEventListener('DOMContentLoaded', () => {
-    const hint = document.getElementById('hint');
-    const debug = location.search.includes('debug');
-    let panel = null;
-    if (debug) {
-      panel = document.createElement('pre');
-      panel.style.cssText = 'position:fixed;left:8px;bottom:8px;margin:0;padding:8px 10px;'
-        + 'background:#000c;border:1px solid #2b323b;border-radius:6px;font:11px ui-monospace,monospace;'
-        + 'color:#9fe6a0;white-space:pre-wrap;max-width:60ch;z-index:9999';
-      document.body.appendChild(panel);
-      window.addEventListener('error', (e) => {
-        panel.dataset.err = (panel.dataset.err || '') + '\n' + e.message;
-      });
-    }
-
-    const read = () => {
-      try {
-        const m = EJS_emulator && EJS_emulator.gameManager && EJS_emulator.gameManager.Module;
-        if (!m) return 'module: not up yet';
-        const dims = m._get_video_dimensions ? m._get_video_dimensions() : '?';
-        const frames = m._get_current_frame_count ? m._get_current_frame_count() : '?';
-        const audio = m.SDL2 && m.SDL2.audioContext ? m.SDL2.audioContext.state : 'n/a';
-        return [
-          'isolated : ' + window.crossOriginIsolated,
-          'SAB      : ' + (typeof SharedArrayBuffer),
-          'started  : ' + (EJS_emulator.started) + ' / paused ' + (EJS_emulator.paused),
-          'modules  : ' + (m.calledRun ? 'running' : 'loading'),
-          'frames   : ' + frames,
-          'videoDim : ' + dims,
-          'audioCtx : ' + audio,
-        ].join('\n') + (panel.dataset.err ? '\nerrors   : ' + panel.dataset.err : '');
-      } catch (e) {
-        return 'probe failed: ' + e.message;
-      }
-    };
-
-    const tick = setInterval(() => {
-      if (window.EJS_emulator && EJS_emulator.started && !panel) {
-        hint.textContent = 'running — click the screen once (audio browsers need a gesture)';
-        clearInterval(tick);
-      }
-      if (panel) panel.textContent = read();
-    }, 800);
-
-    setTimeout(() => {
-      if (!window.EJS_emulator || !EJS_emulator.started) {
-        hint.textContent = 'the emulator core did not start — reload, and if it still fails '
-          + 'add "?debug=1" to the URL and send me the panel';
-      }
-    }, 25000);
-  });
-</script>
-<script src="https://cdn.emulatorjs.org/stable/data/loader.js"></script>
+</main>
 </body>
 </html>
