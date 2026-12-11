@@ -42,23 +42,34 @@ sinLerp(-8192) = -1.0   cosLerp(-8192) =  0.0
 So `(cosLerp(a), sinLerp(a))` is the unit vector at bearing `a`, standard
 maths convention, 0 = +X, 8192 = +Z.
 
-**But `glRotateYi(θ)` rotates by −θ in that convention.** Its matrix is
-`x' = cos·x + sin·z; z' = −sin·x + cos·z` (column-major words written in the
-order cos, 0, −sin / 0, 1, 0 / sin, 0, cos), so a model's local +Z axis points
-along `(−sin θ, cos θ)` after the rotation — the *opposite* sign from
-`(cosLerp θ, sinLerp θ)`.
+### The bug that caused every "character spins" report
 
-Consequences we hit:
+**`glRotateY(float)` takes DEGREES. `glRotateYi(int)` takes libnds units
+(32768 = 360°).** libnds defines
+`glRotateY(a) { glRotateYi((int)(a * 32768 / 360.0)); }`. Passing libnds units
+to `glRotateY` rotates 91× too far: a yaw change of 1 unit turned the model 1°.
+Any easing step, camera-follow snap or orbit therefore spun the character
+hundreds of degrees per frame. The constant offset only *looked* right by luck
+(24576° mod 360 = 96°, close to 90°), and an earlier "measurement" of the
+rotation sign in numprobe was wrong for the same reason.
 
-* a model authored facing +Z needs `glRotateY(yaw + 24576)` to face
-  `(cos yaw, sin yaw)` — the +24576 (≡ −90°) is the axis correction, and the
-  *sign of the yaw term* is negative because of the −θ convention;
+Rule: **angles in libnds units always go to the `…i` functions**
+(`glRotateXi/Yi/Zi`). The float `glRotateX/Y/Z` exist for degrees only.
+
+`glRotateYi(θ)` writes the 3×3 columns (cos,0,−sin), (0,1,0), (sin,0,cos), so
+a model's local +Z axis ends up along `(sin θ, cos θ)`.
+
+Consequences:
+
+* a model authored facing +Z, which should face `(cos yaw, sin yaw)`, needs
+  `glRotateYi(8192 - yaw)`;
 * "camera-right" for a camera looking along `(cos φ, sin φ)` is
   `(−sin φ, cos φ)`, **not** `(sin φ, −cos φ)`. Using the latter mirrors strafe
   controls: push left, walk right. That mirror was live in the field test for
   a day and felt like "the character spins in crazy directions";
 * anything that mixes a `cosLerp/sinLerp` direction vector with a
-  `glRotateY` angle needs this sign flip. Write it once, here, and copy it.
+  `glRotateYi` angle needs the `8192 - yaw` conversion. Write it once, here,
+  and copy it.
 
 ## Integer truncation in hand-rolled maths
 
