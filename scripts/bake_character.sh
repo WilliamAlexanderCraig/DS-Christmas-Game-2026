@@ -2,6 +2,9 @@
 # Clips (NAME:file:clip:frames:loop|once[:t0:t1]) are baked back to back into one frame
 # array; the first (WALK) also drives stride measurement. t0/t1 trim a one-shot.
 #
+# RUN (Running_A, last so no existing frame index moves) is the sprint gait; its stride and contact phase
+# are measured by tools/clip_gait.py and live in include/gait.h.
+#
 # THROW is the pack's right-handed overhand Throw, mirrored (+mirror) so the LEFT hand
 # (which carries the crate) throws, with hips/legs frozen (+lock) because it is played as
 # an upper-body OFFSET from THROWREF (its own first pose) on top of walk/idle/jump.
@@ -34,6 +37,7 @@ python3 tools/glb2ds.py \
   --clip-spec "JUMPLAND:$A/Rig_Medium_MovementBasic.glb:Jump_Land:8:once" \
   --clip-spec "THROWREF:$A/Rig_Medium_General.glb:Throw:1:once+mirror+lock" \
   --clip-spec "THROW:$A/Rig_Medium_General.glb:Throw:26:once+mirror+lock:0.30:1.366" \
+  --clip-spec "RUN:$A/Rig_Medium_MovementBasic.glb:Running_A:16:loop" \
   --target-tris 1790 --bone-legs \
   --texture $K/texture/skeleton_texture.png \
   --drop-meshes Hood,Cape \

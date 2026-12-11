@@ -12,9 +12,10 @@
     tricks, no textures — the character is baked vertex animation and the world
     is per-face shaded boxes.
 
-    Controls (hardware):  D-pad move · A jump · B use · X attack
+    Controls (hardware):  D-pad move · A jump · B use · X attack · Y hold to sprint
     Controls (emulator):  left half of the touch screen is a joystick,
-                          right half is X / A / B buttons
+                          right half is X / A / B buttons; Y is a latch (the touch screen is
+                          single-touch, so it cannot be held while the stick is)
 ---------------------------------------------------------------------------------*/
 #if __has_include("script_cfg.h")
 #include "script_cfg.h"      /* test-only: deterministic scenario, never committed */
@@ -24,11 +25,14 @@
 #include "skeleton.h"
 #include "npc.h"
 #include "water.h"
+#include "gait.h"
 
 /* ---- tuning ------------------------------------------------------------------*/
 #define GRAVITY      0.0075f
 #define JUMP_IMPULSE 0.130f
 #define WALK_SPEED   0.030f  /* ~1.8 units/sec at 60fps */
+#define SPRINT_SPEED 0.050f  /* ~3.0 units/sec: 1.67x. Ramps in/out over ~10 frames (SPRINT_RAMP) */
+#define SPRINT_RAMP  410
 #define CAM_DIST     4.7f     /* camera distance behind the player (was 3.6) */
 #define CAM_HEIGHT   2.05f    /* and height above their feet (was 1.7); keeps the eye above the 2.2 fence */
 #define CAM_TURN     300     /* camera orbit: 300 units/frame ~ 200 deg/s */
@@ -223,6 +227,12 @@ static int gameFps;            /* measured game frames per second, see fpsTick()
 static int jumpsLeft = 2;       /* double jump: ground + one mid-air */
 static float walkPhase;
 static int walkBlend;
+static float runPhase;           /* the run cycle, distance-driven like the walk */
+static int sprintBlend;          /* 0 walking .. 4096 sprinting: eases speed AND the walk->run cross-fade */
+static int sprintDir;            /* +1 while sprinting is wanted, else -1 */
+static int sprintLatch;          /* touch: tapping [Y] latches sprint on/off (single-touch screen) */
+static int stillFrames;          /* how long we have not been moving; clears the latch */
+static int prevTouchY;
 
 /* ---- animation state ------------------------------------------------------------
    The pose is a layered mix (see skeleton.c): locomotion = idle <-> walk by walkBlend,
@@ -292,7 +302,7 @@ static void respawn(void) {
     vy = 0.0f; yawI = 0; faceTarget = 0; grounded = 1; jumpsLeft = 2;
     hp = MAX_HP; invuln = 60; standBox = -1;
     camX = px; camY = py; camZ = pz; camYawI = yawI;
-    walkPhase = 0.0f; walkBlend = 0;
+    walkPhase = 0.0f; walkBlend = 0; runPhase = 0.0f; sprintBlend = 0; sprintLatch = 0; stillFrames = 0;
     airState = AIR_NONE; airT = 0; airBlend = 0; fadeW = 0; skelSetFade(0);
     throwing = 0; throwT = 0; throwReleaseNow = 0; attackPending = 0; skelSetOverlay(NULL, 0, 0);
 }
@@ -319,6 +329,7 @@ static void readInput(void) {
     touchPosition t;
     touchRead(&t);
     tMoving = 0;
+    int touchY = 0;
     if (keys & KEY_TOUCH) {
         if (t.px < 120) {                       /* left: movement stick */
             int dx = t.px - 60, dy = t.py - 96;
@@ -348,11 +359,15 @@ static void readInput(void) {
                 tMoving = 1;
             }
         } else {                                /* right: action buttons */
-            if (touchIn(150, 8, 250, 62, &t))       keys |= KEY_X;
-            else if (touchIn(150, 62, 250, 124, &t)) keys |= KEY_A;
-            else if (touchIn(150, 124, 250, 184, &t)) keys |= KEY_B;
+            /* four 32-pixel zones, centred on their labels (rows 2, 6, 10, 14) */
+            if (touchIn(150, 4, 250, 36, &t))        keys |= KEY_X;
+            else if (touchIn(150, 36, 250, 68, &t))  keys |= KEY_A;
+            else if (touchIn(150, 68, 250, 100, &t)) keys |= KEY_B;
+            else if (touchIn(150, 100, 250, 132, &t)) touchY = 1;
         }
     }
+    if (touchY && !prevTouchY) sprintLatch ^= 1;     /* a tap latches sprint on / off */
+    prevTouchY = touchY;
 }
 
 /* ---- animation ---------------------------------------------------------------*/
@@ -415,12 +430,15 @@ static void animUpdate(int jumpedNow, int airNow) {
     /* weights: air on top, the rest shared between walk and idle. They sum to 4096 */
     int wAir  = airBlend;
     int wLoco = 4096 - wAir;
-    int wWalk = (walkBlend * wLoco) >> 12;
-    int wIdle = wLoco - wWalk;
+    int wMove = (walkBlend * wLoco) >> 12;          /* any locomotion gait */
+    int wRun  = (wMove * sprintBlend) >> 12;        /* ... of which the run */
+    int wWalk = wMove - wRun;
+    int wIdle = wLoco - wMove;
 
     SkelMix *m = &curMix;
     m->n = 0;
     if (wWalk) skelClipPose(&m->p[m->n++], SKEL_CLIP_WALK, walkPhase, wWalk);
+    if (wRun)  skelClipPose(&m->p[m->n++], SKEL_CLIP_RUN, runPhase, wRun);
     if (wIdle) skelClipPose(&m->p[m->n++], SKEL_CLIP_IDLE, idlePhase, wIdle);
     if (wAir) {
         if (airState == AIR_LAND)
@@ -434,7 +452,8 @@ static void animUpdate(int jumpedNow, int airNow) {
 
     animName = airBlend > 2048 ? (airState == AIR_LAND ? "land" : airState == AIR_START ? "jump" : "air")
              : airBlend > 0    ? "air>"
-             : walkBlend > 3000 ? "walk" : walkBlend > 0 ? "walk/idle" : "idle";
+             : walkBlend > 3000 ? (sprintBlend > 3000 ? "sprint" : sprintBlend > 0 ? "walk>run" : "walk")
+             : walkBlend > 0 ? "walk/idle" : "idle";
 
     /* the throw offset, added on top of everything above */
     throwReleaseNow = 0;
@@ -543,9 +562,19 @@ static void updatePlayer(void) {
         faceTarget = (camYawI + 16384) & 32767;
     }
 
+    /* sprint: hold Y (or the touch latch) while moving. Speed and the run cross-fade share
+       sprintBlend, so they ease in and out together instead of snapping */
+    sprintDir = (moving && ((keys & KEY_Y) || sprintLatch)) ? 1 : -1;
+    sprintBlend += sprintDir * SPRINT_RAMP;
+    if (sprintBlend > 4096) sprintBlend = 4096;
+    if (sprintBlend < 0) sprintBlend = 0;
+    if (moving) stillFrames = 0;
+    else if (++stillFrames > 40) sprintLatch = 0;      /* stopped: the latch lets go */
+    const float spd = WALK_SPEED + (SPRINT_SPEED - WALK_SPEED) * (float)sprintBlend / 4096.0f;
+
     if (moving) {
-        moveAxis(dirX * WALK_SPEED, 0.0f);
-        moveAxis(0.0f, dirZ * WALK_SPEED);
+        moveAxis(dirX * spd, 0.0f);
+        moveAxis(0.0f, dirZ * spd);
     }
 
     /* turn towards the movement direction at a FIXED rate (no proportional
@@ -609,7 +638,15 @@ static void updatePlayer(void) {
     float ax = dx < 0 ? -dx : dx, az = dz < 0 ? -dz : dz;
     float dist = (ax > az) ? ax + 0.4142f * az : az + 0.4142f * ax;
     walkPhase += dist / SKEL_STRIDE_WORLD;
-    walkPhase -= (float)(int)walkPhase;
+    runPhase  += dist / RUN_STRIDE_WORLD;
+    /* while the two gaits are being cross-faded their legs must be in the same part of the
+       stride, or the blend smears them: the gait we are leaving leads, the other follows */
+    if (sprintBlend > 0 && sprintBlend < 4096) {
+        if (sprintDir > 0) runPhase = walkPhase + RUN_PHASE_OFF;
+        else               walkPhase = runPhase - RUN_PHASE_OFF;
+    }
+    walkPhase -= (float)(int)walkPhase; if (walkPhase < 0.0f) walkPhase += 1.0f;
+    runPhase  -= (float)(int)runPhase;  if (runPhase  < 0.0f) runPhase  += 1.0f;
     walkBlend += (dist > 0.0002f) ? 700 : -420;
     if (walkBlend > 4096) walkBlend = 4096;
     if (walkBlend < 0) walkBlend = 0;
@@ -1204,9 +1241,10 @@ static void drawHud(void) {
     iprintf("\x1b[11;1H  L/R camera");
     iprintf("\x1b[12;1H  U/D walk");
 
-    iprintf("\x1b[4;19H\x1b[35m[ X ]\x1b[39m attack");
-    iprintf("\x1b[8;19H\x1b[35m[ A ]\x1b[39m jump");
-    iprintf("\x1b[12;19H\x1b[35m[ B ]\x1b[39m use");
+    iprintf("\x1b[2;19H\x1b[35m[ X ]\x1b[39m attack");
+    iprintf("\x1b[6;19H\x1b[35m[ A ]\x1b[39m jump");
+    iprintf("\x1b[10;19H\x1b[35m[ B ]\x1b[39m use");
+    iprintf(sprintBlend > 2048 || sprintLatch ? "\x1b[14;19H\x1b[32m[ Y ]\x1b[39m sprint*" : "\x1b[14;19H\x1b[35m[ Y ]\x1b[39m sprint ");
 
     if (talkTimer)
         iprintf("\x1b[17;1H\x1b[36m\"%s\"", talkText);
@@ -1279,7 +1317,7 @@ static void fpsTick(void) {
    and jumping, half of it aimed at a random solid, restarting at random places with the
    door alternately open and closed. Every frame in which the player's box overlaps any
    solid counts as a violation. The result is printed on the HUD. */
-static int fuzzHold, fuzzMove;
+static int fuzzHold, fuzzMove, fuzzSprint;
 static void fuzzStep(void) {
     if (fuzzFrames % 900 == 0) {
         px = -5.0f + (float)(rnd16() % 1900) * 0.01f;
@@ -1296,12 +1334,14 @@ static void fuzzStep(void) {
     if (fuzzHold-- <= 0) {
         fuzzHold = 15 + rnd16() % 50;
         fuzzMove = (rnd16() % 4) != 0;
+        fuzzSprint = rnd16() & 1;
         if (rnd16() & 1) {                                   /* aim at something solid */
             const Box *tb = &boxes[rnd16() % BX_COUNT];
             camYawI = angleOf(tb->cx - px, tb->cz - pz);
         } else camYawI = rnd16() & 32767;
     }
     keys = fuzzMove ? KEY_UP : 0;
+    if (fuzzSprint) keys |= KEY_Y;                           /* half the time at sprint speed */
     if (rnd16() % 100 < 4) keys |= KEY_A;
     tMoving = 0;
     frame++;
@@ -1399,6 +1439,12 @@ int main(void) {
 #endif
 #ifdef SCRIPT_JUMP2_AT
             if (frame == SCRIPT_JUMP2_AT) keys |= KEY_A;
+#endif
+#ifdef SCRIPT_SPRINT_FROM
+            if (frame >= SCRIPT_SPRINT_FROM && frame < SCRIPT_SPRINT_TO) keys |= KEY_Y;
+#endif
+#ifdef SCRIPT_CIRCLE
+            keys |= KEY_UP | KEY_LEFT | KEY_Y;                    /* sprint in a tight circle: for fps */
 #endif
 #ifdef SCRIPT_FWD_FROM
             if (frame >= SCRIPT_FWD_FROM && frame < SCRIPT_FWD_TO) keys |= KEY_UP;

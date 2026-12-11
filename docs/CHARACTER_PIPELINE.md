@@ -341,3 +341,24 @@ an A-pose, an armature scaled 0.01, 600 triangles, a face painted into a 2048^2 
 * **Culling.** Back-face culled (600 -> ~300 polygons); checked against an unculled render from four sides.
 * Gotcha: `glb2ds.m_inv` assumes a rigid matrix. With a scaled armature it returns nonsense joint positions. Use
   the node-chain world matrices (and test the rig by skinning the rest pose and comparing with the raw vertices).
+
+
+## Sprint and the run gait
+Hold **Y** (web player default: the `A` key, remappable under Controls) to sprint; on the touch screen, tap the
+`[ Y ]` button to latch sprint on/off (the DS touch screen is single-touch, so it cannot be held while the touch stick is
+being used; the latch lets go after 40 still frames). Speed eases from `WALK_SPEED` 0.030 to `SPRINT_SPEED` 0.050
+(1.67x, about 3 units/s) over ~10 frames through `sprintBlend`; the same value drives the walk-to-run cross-fade.
+
+* **A real run clip, not the walk sped up.** The game's walk already plays its cycle ~3x faster than the clip's natural rate
+  (0.030 units/frame over a 0.63-unit stride is a cycle every 0.35 s); another 1.67x would be a scurry. The pack's
+  `Running_A` is baked as the last clip (`RUN`, 16 frames, so no existing frame index moved) and is distance-driven like the
+  walk: `runPhase += dist / RUN_STRIDE_WORLD`. At sprint speed it plays ~1.5 cycles/s against a natural 1.25.
+* **Stride of a run.** glb2ds's `2 x foot excursion` is exact for a walk but undercounts a run (it has a flight phase). A planted
+  foot moves backwards relative to the body at exactly the body's speed, so `tools/clip_gait.py` measures that over the foot's
+  lowest frames: 2.45 model units per cycle (+-4% with the contact threshold; it prints the spread).
+* **Cross-fading two gaits.** Blending legs from different stride phases smears them, so while `0 < sprintBlend < 4096` the follower
+  clip's phase is slaved to the leader: `runPhase = walkPhase + RUN_PHASE_OFF` when speeding up, the reverse when slowing
+  (offset = difference of the clips' right-foot touch-down phases, 0.500 - 0.346). `gait.h` holds these numbers.
+* `SkelMix` holds 4 samples now (walk, run, idle, air).
+* Measured: 60 frames of walking cover 1.8 units, of sprinting 3.0 (ramp included). Collision fuzz with half the random walks
+  sprinting: 0 bad frames in 57,300.

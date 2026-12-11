@@ -12,9 +12,9 @@
    indices) by lerp (0..4096), and contribute w (0..4096) of the final pose. */
 typedef struct { int a, b, lerp, w; } SkelPose;
 
-/* The final pose is a weighted sum of up to three clip samples (e.g. idle + walk
+/* The final pose is a weighted sum of up to four clip samples (e.g. idle + walk
    + jump). Weights must sum to 4096; skelClipPose just fills one entry. */
-typedef struct { SkelPose p[3]; int n; } SkelMix;
+typedef struct { SkelPose p[4]; int n; } SkelMix;
 
 void skelInit(void);
 

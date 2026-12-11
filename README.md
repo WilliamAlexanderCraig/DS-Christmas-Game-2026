@@ -32,7 +32,7 @@ push updates the site in about a minute.
 
 | ROM | what it is |
 |---|---|
-| `fieldtest.nds` | **playable vertical slice** (source in `fieldtest/`) — skeleton with walk/idle/jump/throw animation, double jump, carry a crate in the hand and throw it, fight with the same swing (X), coins from the enemy, a hinged door that swings open and shut, a moving platform over an animated-water pool, two NPCs to talk to (the villager is a textured, rigged girl model) |
+| `fieldtest.nds` | **playable vertical slice** (source in `fieldtest/`) — skeleton with walk/idle/jump/throw animation, double jump, carry a crate in the hand and throw it, fight with the same swing (X), coins from the enemy, sprint (hold Y) with a real run cycle, a hinged door that swings open and shut, a moving platform over an animated-water pool, two NPCs to talk to (the villager is a textured, rigged girl model) |
 | `christmas.nds` | the original two-screen prototype (title / play / ending) |
 | `platformer_chase.nds` | 3D platformer, chase camera |
 | `platformer_side.nds` | 3D platformer, sliding side camera |

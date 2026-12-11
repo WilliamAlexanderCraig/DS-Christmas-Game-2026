@@ -3,7 +3,7 @@
 #define SKELETON_DATA_H
 
 #define SKEL_VERT_COUNT   1103
-#define SKEL_FRAME_COUNT  79
+#define SKEL_FRAME_COUNT  95
 #define SKEL_TRIS         1874
 #define SKEL_MESH_COUNT   9
 #define SKEL_HEIGHT       2.2220f
@@ -18,7 +18,8 @@
 #define SKEL_CLIP_JUMPLAND 4
 #define SKEL_CLIP_THROWREF 5
 #define SKEL_CLIP_THROW 6
-#define SKEL_CLIP_COUNT 7
+#define SKEL_CLIP_RUN 7
+#define SKEL_CLIP_COUNT 8
 typedef struct {
     unsigned short first;      /* first frame in the global array */
     unsigned short count;
@@ -33,6 +34,7 @@ static const SkelClip skelClips[SKEL_CLIP_COUNT] = {
     {44, 8, 0, 0.6667f},  /* JUMPLAND */
     {52, 1, 0, 1.3667f},  /* THROWREF */
     {53, 26, 0, 1.0660f},  /* THROW */
+    {79, 16, 1, 0.8000f},  /* RUN */
 };
 
 /* one drawable piece of the character; external = hood/cape (rigid extras) */
