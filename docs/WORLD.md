@@ -113,3 +113,34 @@ The DS has no FPU: every float compare or multiply is a library call, and the wo
   in play (peak 1,422 in the fuzz).
 * Checked: collision fuzz over the whole meadow (random walking/jumping/sprinting, half aimed at solids): 0 bad in 69,240 frames; the
   old-rule mutant: 87 bad in 68,940.
+
+## Optimisation pass 2: profile first, then fix what the numbers pointed at
+`main.c` has a per-stage profiler (`profMark`, hardware TIMER0 at 32.7 kHz) printed on the bottom screen:
+`u c w o` = update, camera, world boxes, other actors; `plr bld sub` = the player, split into the software pose blend and the
+vertex submit; `fl hud`; and `worst frame` (16.7 ms is one frame). Use it before and after every change.
+
+| stage, ms/frame, sprinting | before | after |
+|---|---|---|
+| world boxes (cull + draw) | 2.1 - 2.9 | 0.4 - 0.5 |
+| camera boom | 1.0 - 1.6 | 0.2 |
+| update | 1.0 | 0.7 |
+| HUD (average) | 0.8 | 0.2 |
+| **worst single frame** | **18.0 - 20.8** | **10.3 - 14.8** |
+| fps (emulator) | 53 - 54 | 60 |
+
+* **The HUD was the frame-dropper, not the world.** It cleared the console and re-printed ~20 lines every 8th frame: about
+  6 ms in one frame, so 7 frames a second blew the 16.7 ms budget even though the average was 12.5 ms. Now the fixed text is
+  drawn once, and at most 2 rows whose contents changed are redrawn per frame (`hudKey()` fingerprints each row).
+  `iprintf` costs ~0.3 ms a line.
+* **World boxes in fixed point** (`BoxFx`): positions/extents in 8.8, matrix translate/scale in 20.12, the six face colours
+  pre-shaded to RGB15, all built once (`fxBuildAll`). Culling, face selection, the camera boom, `buildNear` and the coin test run
+  on integers; one `glBegin` per box, not per face. The moving platform and the door re-build their entry when they move.
+  Rounding changes 0-13 pixels in 49,152 against the float version (edge pixels).
+* **The culling bug**: a bounding circle of radius `(w+d)*0.355` is about half the true half-diagonal of a long thin box, so a
+  31-unit hedge or the 17-unit fence vanished while up to ~15% of it (a piece at the screen edge) was still visible. Now a safe
+  circle `(w+d)/2` first, then for long boxes an exact test: the footprint is outside the view only if all four corners are
+  outside the same plane. Checked by rendering 5 worst-case poses three ways (old test / new test / no culling): old test lost
+  600-2,800 pixels, new test 0. `OLD_BOX_CULL` rebuilds the old test for that comparison.
+* **What is left**: the player's skeleton is ~5 ms of the ~7-9 ms frame, and ~4 ms of that is the GPU chewing 1,900 vertices
+  (CPU tricks cannot reduce it). A lower-poly re-bake (1,874 -> ~1,400 triangles) would save about 1 ms.
+* Re-checked: collision fuzz 0 bad in 126,800 frames; old-rule mutant 150 bad in 126,780.

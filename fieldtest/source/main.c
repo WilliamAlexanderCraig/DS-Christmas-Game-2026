@@ -152,6 +152,35 @@ static Box boxes[BX_COUNT] = {
 };
 #define NBOX BX_COUNT
 
+/* ---- fixed-point world boxes -----------------------------------------------------------------------
+   The DS has no FPU: each float add/multiply/compare is a library call (30-100 cycles). Culling and
+   drawing ~90 boxes in floats was ~50 such calls a box. Everything a world box needs per frame is
+   therefore precomputed ONCE into integers:
+     cx cz hw hd top bot : footprint and extent, 8.8 fixed (1/256 unit) - used by the culling tests
+     tx ty tz sx sy sz   : the matrix translate/scale, 20.12 fixed (libnds f32)
+     col[6]              : the six face colours, already shaded and packed to RGB15. */
+static Box deco[2 * NTREE + 3];           /* tree crowns and the flag: no collision */
+static int ndeco;
+typedef struct { s32 cx, cz, hw, hd, top, bot, tx, ty, tz, sx, sy, sz; u16 col[6]; } BoxFx;
+static BoxFx bfx[BX_COUNT], dfx[2 * NTREE + 3];
+
+static s32 q8(float v)  { return (s32)(v * 256.0f  + (v < 0.0f ? -0.5f : 0.5f)); }
+static s32 q12(float v) { return (s32)(v * 4096.0f + (v < 0.0f ? -0.5f : 0.5f)); }
+static void fxBuild(BoxFx *f, const Box *b) {
+    static const int shade[6] = {255, 215, 180, 145, 115, 95};
+    f->cx = q8(b->cx); f->cz = q8(b->cz); f->hw = q8(b->w * 0.5f); f->hd = q8(b->d * 0.5f);
+    f->top = q8(b->topY); f->bot = q8(b->topY - b->h);
+    f->tx = q12(b->cx); f->ty = q12(b->topY - b->h * 0.5f); f->tz = q12(b->cz);
+    f->sx = q12(b->w);  f->sy = q12(b->h);                  f->sz = q12(b->d);
+    for (int i = 0; i < 6; i++)
+        f->col[i] = RGB15(((b->r * shade[i]) >> 8) >> 3, ((b->g * shade[i]) >> 8) >> 3, ((b->b * shade[i]) >> 8) >> 3);
+}
+static void fxBuildAll(void) {
+    for (int i = 0; i < NBOX; i++) fxBuild(&bfx[i], &boxes[i]);
+    for (int i = 0; i < ndeco; i++) fxBuild(&dfx[i], &deco[i]);
+}
+
+
 static int inside(Box *b, float x, float z, float pad) {
     return x > b->cx - b->w * 0.5f - pad && x < b->cx + b->w * 0.5f + pad &&
            z > b->cz - b->d * 0.5f - pad && z < b->cz + b->d * 0.5f + pad;
@@ -204,6 +233,7 @@ static void doorAabb(void) {
     }
     boxes[BX_DOOR].cx = (x0 + x1) * 0.5f; boxes[BX_DOOR].w = x1 - x0;
     boxes[BX_DOOR].cz = (z0 + z1) * 0.5f; boxes[BX_DOOR].d = z1 - z0;
+    fxBuild(&bfx[BX_DOOR], &boxes[BX_DOOR]);
 }
 
 static int overlapsBox(const Box *b, float x, float y, float z) {
@@ -220,11 +250,12 @@ static int overlapsBox(const Box *b, float x, float y, float z) {
 static int nearIdx[BX_COUNT], nearN;
 static void buildNear(float x, float z) {
     nearN = 0;
+    const s32 X = q8(x), Z = q8(z), R = 2 * 256;
     for (int i = 0; i < NBOX; i++) {
-        const Box *b = &boxes[i];
-        float dx = x - b->cx; if (dx < 0.0f) dx = -dx;
-        float dz = z - b->cz; if (dz < 0.0f) dz = -dz;
-        if (dx - b->w * 0.5f < 2.0f && dz - b->d * 0.5f < 2.0f) nearIdx[nearN++] = i;
+        const BoxFx *f = &bfx[i];
+        s32 dx = X - f->cx; if (dx < 0) dx = -dx;
+        s32 dz = Z - f->cz; if (dz < 0) dz = -dz;
+        if (dx - f->hw < R && dz - f->hd < R) nearIdx[nearN++] = i;
     }
 }
 
@@ -262,6 +293,31 @@ static long fuzzFrames, fuzzBad;     /* collision fuzz results, shown on the HUD
 #endif
 static int polyUsed, vtxUsed, polyMax;   /* polygon / vertex RAM used by the last rendered frame */
 static int gameFps;            /* measured game frames per second, see fpsTick() */
+
+/* ---- CPU time per stage, from the same hardware timers as the fps meter ------------------------
+   profMark(k) charges the time since the previous mark to stage k. Published every 64 frames as
+   the average (and the worst whole frame) in tenths of a millisecond. 16.7 ms is one frame. */
+static u32 fpsTicks(void);
+enum { PF_UPD, PF_CAM, PF_WORLD, PF_OTHER, PF_PLAYER, PF_FLUSH, PF_HUD, PF_N };
+extern u32 skelProfBuild, skelProfSubmit;                 /* skeleton.c: the player's pose blend and vertex submit */
+static u32 profAcc[PF_N], profShow[PF_N], profLast, profFrame, profWorst, profWorstShow, profBuildShow, profSubShow;
+static int profCount;
+static void profMark(int k) {
+    u32 now = fpsTicks();
+    u32 d = now - profLast; profLast = now;
+    if (k < 0) return;                                   /* just restart the stopwatch */
+    profAcc[k] += d; profFrame += d;
+    if (k == PF_HUD) {                                   /* last stage of the frame */
+        if (profFrame > profWorst) profWorst = profFrame;
+        profFrame = 0;
+        if (++profCount == 64) {
+            for (int i = 0; i < PF_N; i++) { profShow[i] = (profAcc[i] >> 6) * 10000u / 32728u; profAcc[i] = 0; }
+            profBuildShow = (skelProfBuild >> 6) * 10000u / 32728u; profSubShow = (skelProfSubmit >> 6) * 10000u / 32728u;
+            skelProfBuild = skelProfSubmit = 0;
+            profWorstShow = profWorst * 10000u / 32728u; profWorst = 0; profCount = 0;
+        }
+    }
+}
 static int jumpsLeft = 2;       /* double jump: ground + one mid-air */
 static float walkPhase;
 static int walkBlend;
@@ -331,8 +387,10 @@ static float camDist = CAM_DIST;     /* the boom length actually used: shortened
 static char msg[40];
 static int msgTimer;
 
+static u32 msgSerial_;
 static void say(const char *s, int frames) {
     snprintf(msg, sizeof(msg), "%s", s);
+    msgSerial_++;
     msgTimer = frames;
 }
 
@@ -564,6 +622,7 @@ static void updateWorld(void) {
     float sv = (float)sinLerp((frame * 150) & 32767) / 4096.0f;      /* ~3.6 s per round trip */
     sv = sv * (1.5f - 0.5f * sv * sv);                               /* flatter at the ends: it dwells there */
     boxes[BX_PLAT].cx = PLAT_X0 + PLAT_SWING * sv;
+    fxBuild(&bfx[BX_PLAT], &boxes[BX_PLAT]);
     float ddx = boxes[BX_PLAT].cx - oldX;
     if (itemRest && !held && inside(&boxes[BX_PLAT], ix, iz, 0.0f) &&
         iy < boxes[BX_PLAT].topY + ITEM_HALF + 0.05f && iy > boxes[BX_PLAT].topY)
@@ -1149,35 +1208,95 @@ static int inView(float x, float z, float r) {
 #endif
 }
 
-/* The faces of a world box that face the camera. The hardware would cull the rest anyway, but only
-   after transforming their vertices; deciding here sends half as many through the geometry engine. */
-static int boxFaces(const Box *b) {
+/* the camera, in the same units (set once a frame by drawWorldBoxes) */
+static s32 vEx, vEy, vEz, vCx, vCz;       /* eye and look-at point, 8.8 */
+static s32 vFx, vFz;                      /* forward vector, 4.12 */
+
+/* Is a circle (centre, radius all 8.8) inside the view wedge?  Integer twin of inView(). */
+static int fxCircleInView(s32 cx, s32 cz, s32 r, s32 *alongOut) {
+    s32 dx = cx - vEx, dz = cz - vEz;
+    s32 along = (dx * vFx + dz * vFz) >> 12;
+    s32 lat   = (dz * vFx - dx * vFz) >> 12;
+    if (lat < 0) lat = -lat;
+    if (alongOut) *alongOut = along;
+    return along > -r && lat < ((along * 205) >> 8) + ((r * 333) >> 8);        /* tan 0.80, slack 1.3 */
+}
+
+/* Is any part of the box's footprint inside the view wedge?  The first version tested a circle of
+   radius (w+d)*0.355 round the centre: about HALF the true half-diagonal of a long thin box, so a
+   31-unit hedge was dropped while a third of it was still on screen. Now: a safe circle ((w+d)/2) first,
+   then, for long boxes, the exact test - a convex footprint is outside the view only if ALL its corners
+   are outside the SAME plane (behind the eye, left of the wedge, right of it). */
+static int fxBoxInView(const BoxFx *f) {
+#if defined(SCRIPT_EYE_X) || defined(NO_FRUSTUM)
+    (void)f; return 1;
+#else
+#ifdef OLD_BOX_CULL                                                   /* test mutant: the previous, wrong radius */
+    return fxCircleInView(f->cx, f->cz, (((f->hw + f->hd) * 182) >> 8) + 51, 0);
+#endif
+    if (!fxCircleInView(f->cx, f->cz, f->hw + f->hd + 51, 0)) return 0;
+    if (f->hw + f->hd < 768) return 1;                                /* small box: the circle is tight enough */
+    int behind = 0, left = 0, right = 0;
+    for (int c = 0; c < 4; c++) {
+        s32 dx = f->cx + ((c & 1) ? f->hw : -f->hw) - vEx;
+        s32 dz = f->cz + ((c & 2) ? f->hd : -f->hd) - vEz;
+        s32 along = (dx * vFx + dz * vFz) >> 12;
+        s32 lat   = (dz * vFx - dx * vFz) >> 12;                      /* signed: + is to one side */
+        s32 slack = ((along * 205) >> 8) + 102;
+        if (along < -51)  behind++;
+        if (lat >  slack) right++;
+        if (-lat > slack) left++;
+    }
+    return !(behind == 4 || left == 4 || right == 4);
+#endif
+}
+
+/* Which faces point at the eye: bit 0 top, 1 +z, 2 +x, 3 -z, 4 -x, 5 bottom. The hardware would cull
+   the rest anyway, but only after transforming their vertices. */
+static int fxFaces(const BoxFx *f) {
 #if defined(SCRIPT_EYE_X) || defined(SCRIPT_SIDEWAYS)
-    (void)b; return 0x3F;                                 /* test cameras do not follow the player */
+    (void)f; return 0x3F;                                 /* test cameras do not follow the player */
 #else
     int m = 0;
-    if (viewEyeY > b->topY)                  m |= 1;
-    if (viewEyeY < b->topY - b->h)           m |= 32;
-    if (viewEyeZ > b->cz + b->d * 0.5f)      m |= 2;
-    if (viewEyeX > b->cx + b->w * 0.5f)      m |= 4;
-    if (viewEyeZ < b->cz - b->d * 0.5f)      m |= 8;
-    if (viewEyeX < b->cx - b->w * 0.5f)      m |= 16;
+    if (vEy > f->top)          m |= 1;
+    if (vEy < f->bot)          m |= 32;
+    if (vEz > f->cz + f->hd)   m |= 2;
+    if (vEx > f->cx + f->hw)   m |= 4;
+    if (vEz < f->cz - f->hd)   m |= 8;
+    if (vEx < f->cx - f->hw)   m |= 16;
     return m;
 #endif
 }
-static void drawBoxFaces(const Box *b, int mask) { boxFaceMask = mask; drawBox(b); boxFaceMask = 0x3F; }
 
-/* decorative solids that nothing collides with: the tree crowns and the flag */
-static Box deco[2 * NTREE + 3];
-static int ndeco;
+static void drawBoxFx(const BoxFx *f, int mask) {
+    static const s16 V[8][3] = {                   /* a unit box in 4.12: +-0.5 = +-2048 */
+        {-2048,-2048, 2048},{ 2048,-2048, 2048},{ 2048,-2048,-2048},{-2048,-2048,-2048},
+        {-2048, 2048, 2048},{ 2048, 2048, 2048},{ 2048, 2048,-2048},{-2048, 2048,-2048}
+    };
+    static const u8 F[6][4] = { {4,5,6,7},{0,1,5,4},{1,2,6,5},{2,3,7,6},{3,0,4,7},{0,3,2,1} };
+    glPushMatrix();
+    glTranslate3f32(f->tx, f->ty, f->tz);
+    glScalef32(f->sx, f->sy, f->sz);
+    glBegin(GL_QUAD);                              /* one batch for all the faces: only the colour changes between them */
+    for (int i = 0; i < 6; i++) {
+        if (!(mask & (1 << i))) continue;
+        glColor(f->col[i]);
+        for (int v = 0; v < 4; v++) { const s16 *p = V[F[i][v]]; glVertex3v16(p[0], p[1], p[2]); }
+    }
+    glEnd();
+    glPopMatrix(1);
+}
+
+/* decorative solids that nothing collides with: the tree crowns and the flag (drawn from dfx[]) */
 static void drawDeco(void) {
+    const s32 R = 17 * 256;
     for (int i = 0; i < ndeco; i++) {
-        const Box *b = &deco[i];
-        float dx = b->cx - camX, dz = b->cz - camZ;
-        if (dx * dx + dz * dz > 17.0f * 17.0f) continue;
-        if (!inView(b->cx, b->cz, 1.6f)) continue;
-        int m = boxFaces(b);
-        if (m) drawBoxFaces(b, m);
+        const BoxFx *f = &dfx[i];
+        s32 dx = f->cx - vCx, dz = f->cz - vCz;
+        if (dx * dx + dz * dz > R * R) continue;
+        if (!fxCircleInView(f->cx, f->cz, 410, 0)) continue;
+        int m = fxFaces(f);
+        if (m) drawBoxFx(f, m);
     }
 }
 
@@ -1187,22 +1306,23 @@ static void drawWorldBoxes(void) {
     float eyeX = camX - cfx * camDist, eyeZ = camZ - cfz * camDist;
     viewEyeX = eyeX; viewEyeZ = eyeZ; viewFx = cfx; viewFz = cfz;
     viewEyeY = camY + CAM_HEIGHT;
+    vEx = q8(eyeX); vEz = q8(eyeZ); vEy = q8(viewEyeY); vCx = q8(camX); vCz = q8(camZ);
+    vFx = cosLerp(camYawI); vFz = sinLerp(camYawI);
     for (int i = 0; i < NBOX; i++) {
-        const Box *b = &boxes[i];
-        if (b->flags & BF_HIDDEN) continue;
-        if (b->flags & BF_DOOR) continue;                        /* drawn by drawDoor(): it turns */
-        float dx = b->cx - camX, dz = b->cz - camZ;
-        float reach = DRAW_RANGE + (b->w > b->d ? b->w : b->d) * 0.5f;
+        if (boxes[i].flags & (BF_HIDDEN | BF_DOOR)) continue;       /* the door is drawn by drawDoor(): it turns */
+        const BoxFx *f = &bfx[i];
+        s32 dx = f->cx - vCx, dz = f->cz - vCz;
+        s32 reach = 17 * 256 + f->hw + f->hd;                       /* a safe bound on the half-diagonal */
         if (dx * dx + dz * dz > reach * reach) continue;
-        if (!inView(b->cx, b->cz, (b->w + b->d) * 0.71f * 0.5f + 0.2f)) continue;
-        int mask = boxFaces(b);
+        if (!fxBoxInView(f)) continue;
+        int mask = fxFaces(f);
         if (!mask) continue;
-        if ((b->flags & BF_GRASS) && grassOk()) {
-            if (mask & ~1) drawBoxFaces(b, mask & ~1);          /* its sides... */
-            if (mask & 1) grassDraw(b->cx, b->cz, b->w, b->d, b->topY);   /* ...and the top is one textured quad */
+        if ((boxes[i].flags & BF_GRASS) && grassOk()) {
+            if (mask & ~1) drawBoxFx(f, mask & ~1);            /* its sides... */
+            if (mask & 1) grassDraw(boxes[i].cx, boxes[i].cz, boxes[i].w, boxes[i].d, boxes[i].topY);   /* ...and the top is one textured quad */
             continue;
         }
-        drawBoxFaces(b, mask);
+        drawBoxFx(f, mask);
     }
     if (inView(DOOR_X, 0.0f, 1.6f)) drawDoor();
     drawDeco();
@@ -1225,7 +1345,7 @@ static void drawCoins(void) {
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(0));
     for (int i = 0; i < MAX_COINS; i++) {
         const Coin *c = &coins[i];
-        if (!c->on || !inView(c->x, c->z, 0.3f)) continue;
+        if (!c->on || !fxCircleInView(q8(c->x), q8(c->z), 77, 0)) continue;
         float bob = c->rest ? (float)sinLerp((frame * 420 + i * 5000) & 32767) / 4096.0f * 0.035f : 0.0f;
         glPushMatrix();
         glTranslatef(c->x, c->y + bob, c->z);
@@ -1252,6 +1372,7 @@ static void drawCoins(void) {
 
 static void drawScene(void) {
     drawWorldBoxes();
+    profMark(PF_WORLD);
     if (inView((WATER_X0 + WATER_X1) * 0.5f, 0.0f, 3.9f))
         waterDraw(WATER_X0, WATER_X1, WATER_Z0, WATER_Z1, WATER_Y, frame);
 
@@ -1262,7 +1383,9 @@ static void drawScene(void) {
     if (inView(ex, ez, 0.6f)) drawEnemy();
     drawCoins();
 
+    profMark(PF_OTHER);
     drawCharacter(px, py, pz, yawI, &curMix, 256, 256, 256);
+    profMark(PF_PLAYER);
 }
 
 static void applyCamera(void) {
@@ -1277,22 +1400,25 @@ static void applyCamera(void) {
        It retracts at once and eases back out, so it does not pump. */
     float hitLen = CAM_DIST;
     {
+        const s32 CX = q8(camX), CZ = q8(camZ), CY0 = q8(camY + 0.95f), CY1 = q8(camY + CAM_HEIGHT);
+        const s32 FX = cosLerp(camYawI), FZ = sinLerp(camYawI);                       /* 4.12 */
+        const s32 REACH = q8(CAM_DIST + 0.5f), BOOM = q8(CAM_DIST), PAD = 64;          /* 0.25 */
         int camIdx[BX_COUNT], camN = 0;                   /* the solids the boom could possibly touch */
         for (int i = 0; i < NBOX; i++) {
-            const Box *b = &boxes[i];
-            if (b->flags & BF_HIDDEN) continue;
-            float ddx = camX - b->cx; if (ddx < 0.0f) ddx = -ddx;
-            float ddz = camZ - b->cz; if (ddz < 0.0f) ddz = -ddz;
-            if (ddx - b->w * 0.5f < CAM_DIST + 0.5f && ddz - b->d * 0.5f < CAM_DIST + 0.5f) camIdx[camN++] = i;
+            if (boxes[i].flags & BF_HIDDEN) continue;
+            const BoxFx *f = &bfx[i];
+            s32 ddx = CX - f->cx; if (ddx < 0) ddx = -ddx;
+            s32 ddz = CZ - f->cz; if (ddz < 0) ddz = -ddz;
+            if (ddx - f->hw < REACH && ddz - f->hd < REACH) camIdx[camN++] = i;
         }
-        float y0 = camY + 0.95f, y1 = camY + CAM_HEIGHT;
         for (int k = 1; k <= 14; k++) {
-            float t = (float)k / 14.0f;
-            float sx = camX - fx * CAM_DIST * t, sz = camZ - fz * CAM_DIST * t, sy = y0 + (y1 - y0) * t;
+            s32 len = BOOM * k / 14;
+            s32 sx = CX - ((FX * len) >> 12), sz = CZ - ((FZ * len) >> 12), sy = CY0 + (CY1 - CY0) * k / 14;
             int blocked = 0;
-            for (int k = 0; k < camN && !blocked; k++) {
-                const Box *b = &boxes[camIdx[k]];
-                if (inside((Box *)b, sx, sz, 0.25f) && sy > b->topY - b->h - 0.25f && sy < b->topY + 0.25f) blocked = 1;
+            for (int j = 0; j < camN && !blocked; j++) {
+                const BoxFx *f = &bfx[camIdx[j]];
+                if (sx > f->cx - f->hw - PAD && sx < f->cx + f->hw + PAD && sz > f->cz - f->hd - PAD && sz < f->cz + f->hd + PAD &&
+                    sy > f->bot - PAD && sy < f->top + PAD) blocked = 1;
             }
             if (blocked) { hitLen = CAM_DIST * (float)(k - 1) / 14.0f; break; }
         }
@@ -1319,69 +1445,129 @@ static void applyCamera(void) {
 }
 
 /* ---- hud ---------------------------------------------------------------------*/
-static void drawHud(void) {
-    static int last = -100;
-    if (frame - last < 8) return;
-    last = frame;
+/* ---- the HUD ---------------------------------------------------------------------
+   Formatting text is expensive on this CPU (about 0.3 ms per iprintf). The old HUD cleared the console
+   and re-printed ~20 lines every 8th frame: one 6 ms frame in eight blew the 16.7 ms budget (53 fps
+   instead of 60). Now the fixed text is drawn once, and each frame at most HUD_ROWS_PER_FRAME rows
+   whose contents changed are redrawn (hudKey() is a cheap fingerprint of what a row shows). */
+#define HUD_ROWS_PER_FRAME 2
+#define msgSerial msgSerial_                             /* bumped by say(): the message text changed */
 
+static void hudStatic(void) {
     consoleClear();
-    iprintf("\x1b[0;1H");
-    for (int i = 0; i < MAX_HP; i++) iprintf(i < hp ? "\x1b[32m#" : "\x1b[31m.");
-    iprintf("\x1b[39m   enemy ");
-    for (int i = 0; i < ENEMY_HP; i++)
-        iprintf(i < ehp && estate == 0 ? "\x1b[31m#" : "\x1b[30m.");
-
-    /* touch layout hints, roughly where the zones are */
     iprintf("\x1b[6;3H  \x1b[33m+\x1b[39m");
     iprintf("\x1b[7;1H \x1b[33m< + >\x1b[39m");
     iprintf("\x1b[8;3H  \x1b[33m+\x1b[39m");
     iprintf("\x1b[10;1H  joypad");
     iprintf("\x1b[11;1H  L/R camera");
     iprintf("\x1b[12;1H  U/D walk");
-
     iprintf("\x1b[2;19H\x1b[35m[ X ]\x1b[39m attack");
     iprintf("\x1b[6;19H\x1b[35m[ A ]\x1b[39m jump");
     iprintf("\x1b[10;19H\x1b[35m[ B ]\x1b[39m use");
-    iprintf(sprintBlend > 2048 || sprintLatch ? "\x1b[14;19H\x1b[32m[ Y ]\x1b[39m sprint*" : "\x1b[14;19H\x1b[35m[ Y ]\x1b[39m sprint ");
+}
 
-    if (talkTimer)
-        iprintf("\x1b[17;1H\x1b[36m\"%s\"", talkText);
-    else if (msgTimer)
-        iprintf("\x1b[17;1H%s", msg);
-    else if (held)
-        iprintf("\x1b[17;1H> carrying (B throws)   ");
-    else switch (interactTarget()) {
-    case IT_CRATE:    iprintf("\x1b[17;1H> B: pick up");   break;
-    case IT_DOOR:     iprintf(doorState == 0 ? "\x1b[17;1H> B: open the door " : "\x1b[17;1H> B: close the door"); break;
+/* what the prompt line (row 17) says; strings are constants, so the pointer identifies the text */
+static const char *promptText(void) {
+    if (talkTimer) return talkText;
+    if (msgTimer)  return msg;
+    if (held)      return "> carrying (B throws)   ";
+    switch (interactTarget()) {
+    case IT_CRATE:    return "> B: pick up";
+    case IT_DOOR:     return doorState == 0 ? "> B: open the door " : "> B: close the door";
     case IT_VILLAGER:
-    case IT_SHRINE:   iprintf("\x1b[17;1H> B: talk");      break;
-    default:
-        if (estate == 0 && dist2(px, pz, ex, ez) < 2.0f)
-            iprintf("\x1b[17;1H> X: attack");
+    case IT_SHRINE:   return "> B: talk";
+    default:          return (estate == 0 && dist2(px, pz, ex, ez) < 2.0f) ? "> X: attack" : "";
     }
+}
+static const char *promptNow;                            /* computed once per frame by hudKey(17) */
 
-    iprintf("\x1b[19;1H\x1b[37manim %-10s", animName);
-    iprintf("\x1b[20;1H\x1b[37mpoly %4d/2048 max %4d  ", polyUsed, polyMax);
-    iprintf("\x1b[21;1H\x1b[37mpos %d.%d/%d.%d y%d.%d yaw%d cam%d",
-            (int)px, abs((int)(px * 10) % 10), (int)pz, abs((int)(pz * 10) % 10),
-            (int)py, abs((int)(py * 10) % 10),
-            (yawI * 360) / 32768, (camYawI * 360) / 32768);
-    iprintf("\x1b[1;1H\x1b[33mcoins %d", coinCount);
-#ifdef SCRIPT_DEBUG_DOOR
-    iprintf("\x1b[3;1H\x1b[37mwater %s tex frame %d ", waterOk() ? "ok" : "FAILED", (frame / 6) % WATER_FRAMES);
-    iprintf("\x1b[2;1H\x1b[37mdoor s%d t%3d ang%6d y%d  ", doorState, (int)(doorT * 100.0f), doorAng, (int)(py * 100.0f));
+#define HUD_NROWS 24
+static u32 hudKey(int r) {
+    switch (r) {
+    case 0:  return (u32)hp | ((u32)ehp << 4) | ((u32)(estate == 0) << 8);
+    case 1:  return (u32)coinCount;
+    case 13: case 15: case 16: case 18: return (u32)profWorstShow * 977u + profShow[PF_UPD] + profShow[PF_WORLD] * 7u + profShow[PF_PLAYER] * 13u + profBuildShow;
+    case 14: return (sprintBlend > 2048 || sprintLatch) ? 1u : 0u;
+    case 17: promptNow = promptText(); return ((u32)(uintptr_t)promptNow) * 31u + (talkTimer ? 1u : 0u) + msgSerial * 7919u;
+    case 19: return (u32)(uintptr_t)animName;
+    case 20: return (u32)(frame >> 3);                    /* polygons: refreshed 7 times a second */
+    case 21: return (u32)(frame >> 2);                    /* position: 15 times a second */
+    case 22: return (u32)goalReached | ((u32)doorEverOpened << 1) | ((u32)(everKilled || coinCount) << 2);
+    case 23: return (u32)gameFps;
+#if defined(SCRIPT_FUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY)
+    case 2: case 3: return (u32)(frame >> 2);
 #endif
-#ifdef SCRIPT_DEBUG_ENEMY
-    iprintf("\x1b[2;1H\x1b[37me %d,%d s%d hp%d yaw%d   ", (int)(ex*10), (int)(ez*10), estate, ehp, (yawI*360)/32768);
-#endif
+    default: return 0;
+    }
+}
+
+#define T10(x) (int)((x) / 10), (int)((x) % 10)
+static void hudPrint(int r) {
+    switch (r) {
+    case 0:
+        iprintf("\x1b[0;1H\x1b[39m");
+        for (int i = 0; i < MAX_HP; i++) iprintf(i < hp ? "\x1b[32m#" : "\x1b[31m.");
+        iprintf("\x1b[39m   enemy ");
+        for (int i = 0; i < ENEMY_HP; i++)
+            iprintf(i < ehp && estate == 0 ? "\x1b[31m#" : "\x1b[30m.");
+        break;
+    case 1:  iprintf("\x1b[1;1H\x1b[33mcoins %-5d", coinCount); break;
+    case 13: iprintf("\x1b[13;1H\x1b[37mu%d.%d c%d.%d w%d.%d o%d.%d ", T10(profShow[PF_UPD]), T10(profShow[PF_CAM]), T10(profShow[PF_WORLD]), T10(profShow[PF_OTHER])); break;
+    case 14: iprintf(sprintBlend > 2048 || sprintLatch ? "\x1b[14;19H\x1b[32m[ Y ]\x1b[39m sprint*" : "\x1b[14;19H\x1b[35m[ Y ]\x1b[39m sprint "); break;
+    case 15: iprintf("\x1b[15;1H\x1b[37mplr %d.%d bld %d.%d sub %d.%d ", T10(profShow[PF_PLAYER]), T10(profBuildShow), T10(profSubShow)); break;
+    case 16: iprintf("\x1b[16;1H\x1b[37mfl %d.%d hud %d.%d   ", T10(profShow[PF_FLUSH]), T10(profShow[PF_HUD])); break;
+    case 17:
+        iprintf("\x1b[17;1H\x1b[39m\x1b[2K");
+        if (talkTimer) iprintf("\x1b[36m\"%s\"", promptNow);
+        else           iprintf("%s", promptNow);
+        break;
+    case 18:
 #ifdef SCRIPT_FUZZ
-    iprintf("\x1b[18;1H\x1b[33mfuzz %ld bad %ld   ", fuzzFrames, fuzzBad);
+        iprintf("\x1b[18;1H\x1b[33mfuzz %ld bad %ld   ", fuzzFrames, fuzzBad);
+#else
+        iprintf("\x1b[18;1H\x1b[37mworst frame %d.%d ms (16.7)  ", T10(profWorstShow));
 #endif
-    iprintf("\x1b[22;1H\x1b[37m %s", goalReached ? "obj: you made it up here!"
+        break;
+    case 19: iprintf("\x1b[19;1H\x1b[37manim %-10s", animName); break;
+    case 20: iprintf("\x1b[20;1H\x1b[37mpoly %4d/2048 max %4d  ", polyUsed, polyMax); break;
+    case 21:
+        iprintf("\x1b[21;1H\x1b[37mpos %d.%d/%d.%d y%d.%d yaw%d cam%d",
+                (int)px, abs((int)(px * 10) % 10), (int)pz, abs((int)(pz * 10) % 10),
+                (int)py, abs((int)(py * 10) % 10), (yawI * 360) / 32768, (camYawI * 360) / 32768);
+        iprintf("\x1b[K");
+        break;
+    case 22:
+        iprintf("\x1b[22;1H\x1b[37m %-30s", goalReached ? "obj: you made it up here!"
                                 : doorEverOpened ? "obj: cross the pit, climb up"
                                 : (everKilled || coinCount) ? "obj: open the east door (B)"
                                 : "obj: beat the shard (X)");
-    iprintf("\x1b[23;1H\x1b[37mbuild %s  fps %2d \x1b[39m", __TIME__, gameFps);
+        break;
+    case 23: iprintf("\x1b[23;1H\x1b[37mbuild %s  fps %2d \x1b[39m", __TIME__, gameFps); break;
+#ifdef SCRIPT_DEBUG_DOOR
+    case 2:  iprintf("\x1b[2;1H\x1b[37mdoor s%d t%3d ang%6d y%d  ", doorState, (int)(doorT * 100.0f), doorAng, (int)(py * 100.0f)); break;
+    case 3:  iprintf("\x1b[3;1H\x1b[37mwater %s tex frame %d ", waterOk() ? "ok" : "FAILED", (frame / 6) % WATER_FRAMES); break;
+#elif defined(SCRIPT_DEBUG_ENEMY)
+    case 2:  iprintf("\x1b[2;1H\x1b[37me %d,%d s%d hp%d yaw%d   ", (int)(ex*10), (int)(ez*10), estate, ehp, (yawI*360)/32768); break;
+#endif
+    }
+}
+
+static void drawHud(void) {
+    static u32 lastKey[HUD_NROWS];
+    static u32 valid;
+    static int cursor;
+    if (frame == 1) { hudStatic(); valid = 0; }
+    int budget = HUD_ROWS_PER_FRAME;
+    for (int n = 0; n < HUD_NROWS && budget; n++) {
+        int r = (cursor + n) % HUD_NROWS;
+        u32 k = hudKey(r);
+        if (k == 0 && !(valid & (1u << r)) && (r < 13 && r > 1 && r != 2 && r != 3)) continue;   /* no dynamic content on static rows */
+        if ((valid & (1u << r)) && k == lastKey[r]) continue;
+        lastKey[r] = k; valid |= 1u << r;
+        hudPrint(r);
+        budget--;
+        cursor = r + 1;
+    }
 }
 
 /* ---- frame-rate meter ----------------------------------------------------------
@@ -1566,6 +1752,7 @@ int main(void) {
     vnyaw = angleOf(DOOR_X - vnx, 0.0f - vnz);
     doorAabb();
     initMeadow();
+    fxBuildAll();
     /* three coins on the goal ledge, for the climb */
     spawnCoin(13.3f, 1.8f + COIN_H, 1.2f, 0, 0, 0, 1);
     spawnCoin(13.9f, 1.8f + COIN_H, 1.8f, 0, 0, 0, 1);
@@ -1577,6 +1764,7 @@ int main(void) {
         swiWaitForVBlank();
         frame++;
         fpsTick();
+        profMark(-1);
 
         readInput();
 #ifdef SCRIPT_FUZZ
@@ -1658,15 +1846,19 @@ int main(void) {
         if (pressed & KEY_X) doAttack();
         if (msgTimer) msgTimer--;
 
+        profMark(PF_UPD);
         glMatrixMode(GL_MODELVIEW);
         glLoadIdentity();
         applyCamera();
+        profMark(PF_CAM);
         glClearDepth(0x7FFF);
         drawScene();
 
         glFlush(0);
+        profMark(PF_FLUSH);
         polyUsed = GFX_POLYGON_RAM_USAGE; vtxUsed = GFX_VERTEX_RAM_USAGE; if (polyUsed > polyMax && frame > 30) polyMax = polyUsed;   /* before the swap clears them */
         drawHud();
+        profMark(PF_HUD);
     }
     return 0;
 }

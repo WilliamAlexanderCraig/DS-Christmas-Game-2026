@@ -184,9 +184,15 @@ void skelHandMix(const SkelMix *m, m4x3 *out) {
 }
 
 /*--- drawing ------------------------------------------------------------------*/
+/* where the time goes, for the HUD: 16-bit deltas of TIMER0 (32.7 kHz), accumulated until main reads them */
+u32 skelProfBuild, skelProfSubmit;
+
 void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
     tintR = tr; tintG = tg; tintB = tb;
+    u16 t0 = TIMER_DATA(0);
     buildPose(m);
+    u16 t1 = TIMER_DATA(0);
+    skelProfBuild += (u16)(t1 - t0);
 
     const u16 *cols = COLS;
     const u16 *p = STRIPS;
@@ -216,4 +222,5 @@ void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
         }
     }
     tintR = tintG = tintB = 256;
+    skelProfSubmit += (u16)(TIMER_DATA(0) - t1);
 }
