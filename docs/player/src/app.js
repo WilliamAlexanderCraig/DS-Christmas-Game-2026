@@ -2529,7 +2529,10 @@ async function autoloadRomFromQuery() {
     }
 
     setStatus("Downloading test ROM");
-    const response = await fetch(romUrl);
+    // no-store: the deployed ROM changes every build and Pages serves it with
+    // max-age=600, so the default cache mode hands back a stale copy for
+    // minutes after a push (looks like "nothing changed")
+    const response = await fetch(romUrl, { cache: "no-store" });
     if (!response.ok) {
       throw new Error(`${response.status} ${response.statusText}`);
     }
