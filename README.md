@@ -32,7 +32,7 @@ push updates the site in about a minute.
 
 | ROM | what it is |
 |---|---|
-| `fieldtest.nds` | **playable vertical slice** — walk, jump onto blocks, pick up a crate and throw it, talk to an NPC shrine, fight an enemy |
+| `fieldtest.nds` | **playable vertical slice** (source in `fieldtest/`) — skeleton with walk/idle/jump/throw animation, double jump, carry a crate in the hand and throw it, fight with the same swing (X), coins from the enemy, an openable door, a moving platform, two NPCs to talk to |
 | `christmas.nds` | the original two-screen prototype (title / play / ending) |
 | `platformer_chase.nds` | 3D platformer, chase camera |
 | `platformer_side.nds` | 3D platformer, sliding side camera |
@@ -93,3 +93,20 @@ anything beyond it. The KayKit rogue skeleton is therefore decimated (5 278 →
 `tools/glb2ds.py` at build time, and its colour is baked per vertex from the
 texture atlas. Full reasoning and numbers:
 [`docs/CHARACTER_PIPELINE.md`](docs/CHARACTER_PIPELINE.md).
+
+
+## Building `fieldtest` from source
+
+```
+fieldtest/            the game (libnds, C): source/main.c, source/skeleton.c, baked data in data/
+assets/baked/         the character after tools/glb2ds.py: per-frame vertices, colours, hand matrices, upper-body mask
+assets/kaykit/        the CC0 KayKit Skeletons files the bake reads (see its License.txt)
+tools/glb2ds.py       glTF -> DS converter (decimation, clip baking, mirror/lock, hand attachment)
+tools/anim_sim.py     host-side mirror of the animation blend maths
+scripts/bake_character.sh   the canonical bake; run this instead of calling glb2ds.py by hand
+```
+
+With devkitARM + libnds on the path: `cd fieldtest && make`. `data/*.s` is already baked, so
+`bake_character.sh` is only needed when the character or its animations change (its paths
+assume the author's dev box layout, `/opt/data/nds-dev`). Design notes: `docs/CHARACTER_PIPELINE.md`
+(animation), `docs/WORLD.md` (collision, door, platform, coins), `docs/DS_NUMBERS.md` (fixed-point types).

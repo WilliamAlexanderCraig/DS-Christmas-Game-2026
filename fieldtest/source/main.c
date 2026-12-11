@@ -1,0 +1,1322 @@
+/*---------------------------------------------------------------------------------
+    fieldtest — a vertical slice to feel out the gift game
+
+    What is in here:
+      * third-person chase camera over a small arena
+      * run + jump onto blocks
+      * pick a crate up, carry it, throw it (it bounces and settles)
+      * an NPC you can talk to (B when close)
+      * an enemy that chases you, hits you, and takes three hits to kill (X)
+
+    Everything the DS cannot do is deliberately absent: no cloth, no blending
+    tricks, no textures — the character is baked vertex animation and the world
+    is per-face shaded boxes.
+
+    Controls (hardware):  D-pad move · A jump · B use · X attack
+    Controls (emulator):  left half of the touch screen is a joystick,
+                          right half is X / A / B buttons
+---------------------------------------------------------------------------------*/
+#if __has_include("script_cfg.h")
+#include "script_cfg.h"      /* test-only: deterministic scenario, never committed */
+#endif
+#include <nds.h>
+#include <stdio.h>
+#include "skeleton.h"
+
+/* ---- tuning ------------------------------------------------------------------*/
+#define GRAVITY      0.0075f
+#define JUMP_IMPULSE 0.130f
+#define WALK_SPEED   0.030f  /* ~1.8 units/sec at 60fps */
+#define CAM_DIST     4.7f     /* camera distance behind the player (was 3.6) */
+#define CAM_HEIGHT   2.05f    /* and height above their feet (was 1.7); keeps the eye above the 2.2 fence */
+#define CAM_TURN     300     /* camera orbit: 300 units/frame ~ 200 deg/s */
+#define FACE_TURN    819     /* character turn: 819 units/frame ~ 540 deg/s (3x the old 180) */
+#define PLAYER_R     0.22f
+#define PLAYER_H     1.5f     /* collision height (the head is wider than it is tall) */
+#define STEP_UP      0.18f    /* walk up a lip this high without jumping */
+#define AIR_STEP     0.12f    /* ledge assist: a jump that barely misses a top is lifted onto it */
+#define EPS          0.001f
+#define FALL_LIMIT   -8.0f
+#define MAX_HP       5
+#define ENEMY_HP     3
+#define INTERACT_R   0.95f     /* shared by the prompt and the action */
+/* where the crate's centre sits in the HAND's own axes (model units; the crate
+   is 0.4 across, so half = 0.2). frame-0 axes: x = up/back, y = forward,
+   z = outward. Inward by ~half a crate puts the glove on the crate's side face. */
+#define HELD_OFF_X  (-0.10f)
+#define HELD_OFF_Y  ( 0.14f)
+#define HELD_OFF_Z  (-0.19f)
+#define ITEM_HALF    0.16f     /* half the crate's size, for resting on ground */
+
+/* ---- world -------------------------------------------------------------------
+   Everything solid is an axis-aligned Box. x/z give the footprint, topY the top
+   surface, h the thickness (so the box spans topY-h .. topY). Some are animated (the
+   door, the moving platform) by changing cx / topY every frame. */
+typedef struct {
+    float cx, cz, w, d;      /* footprint */
+    float topY, h;           /* top surface, thickness */
+    u8 r, g, b;
+    u8 flags;
+} Box;
+#define BF_HIDDEN 1          /* collides but is not drawn (an invisible collider) */
+
+enum {
+    BX_GROUND, BX_STEP1, BX_STEP2, BX_STEP3, BX_LEDGE, BX_WALL, BX_LOWCRATE,
+    BX_FWALL_A, BX_FWALL_B, BX_LINTEL, BX_DOOR,                /* the fence and its door */
+    BX_YARD_A, BX_YARD_B, BX_PLAT,                             /* beyond the door: a pit, a moving platform */
+    BX_B1, BX_B2, BX_B3, BX_B4, BX_GOAL,                       /* the climb */
+    BX_VILLAGER, BX_SHRINE,                                    /* invisible colliders for the two talkers */
+    BX_COUNT
+};
+
+#define DOOR_X       5.0f
+#define DOOR_CLOSED_TOP 2.1f
+#define DOOR_OPEN_TOP  (-0.05f)
+#define PLAT_X0      9.5f          /* the platform's path: centre +- 0.6 along x */
+#define PLAT_SWING   0.6f
+
+static Box boxes[BX_COUNT] = {
+    /* ground */
+    [BX_GROUND]   = {  0.0f,  0.0f, 11.0f, 9.0f,  0.0f, 0.5f,  96, 112,  88, 0 },
+    /* stepping blocks up to a ledge */
+    [BX_STEP1]    = {  2.2f,  1.6f,  1.2f, 1.2f,  0.35f, 0.35f, 150, 126,  96, 0 },
+    [BX_STEP2]    = {  3.4f,  2.4f,  1.2f, 1.2f,  0.70f, 0.35f, 160, 136, 104, 0 },
+    [BX_STEP3]    = {  2.0f,  3.2f,  1.2f, 1.2f,  1.05f, 0.35f, 150, 126,  96, 0 },
+    /* raised ledge (throw target) */
+    [BX_LEDGE]    = { -2.6f,  2.6f,  2.6f, 2.2f,  1.10f, 1.10f, 118, 128, 150, 0 },
+    /* a wall to test blocking */
+    [BX_WALL]     = { -3.6f, -2.0f,  0.6f, 3.4f,  1.60f, 1.60f, 128, 118, 110, 0 },
+    /* low crate to jump over */
+    [BX_LOWCRATE] = {  0.6f, -2.4f,  1.0f, 1.0f,  0.45f, 0.45f, 170, 146, 110, 0 },
+
+    /* a fence across the east edge with a door in it: two wall pieces, a lintel over
+       the gap, and the door itself (slides down into the floor when opened) */
+    [BX_FWALL_A]  = {  DOOR_X, -2.65f, 0.4f, 3.7f, 2.2f, 2.2f, 124, 116, 108, 0 },
+    [BX_FWALL_B]  = {  DOOR_X,  2.65f, 0.4f, 3.7f, 2.2f, 2.2f, 124, 116, 108, 0 },
+    [BX_LINTEL]   = {  DOOR_X,  0.0f,  0.4f, 1.6f, 2.6f, 0.5f, 108, 102,  98, 0 },
+    [BX_DOOR]     = {  DOOR_X,  0.0f,  0.3f, 1.56f, DOOR_CLOSED_TOP, DOOR_CLOSED_TOP, 156, 100, 58, 0 },
+
+    /* the yard: ground, a pit, a moving platform that bridges it, ground again */
+    [BX_YARD_A]   = {  6.75f, 0.0f, 2.5f, 7.0f, 0.0f, 0.5f,  92, 118,  90, 0 },
+    [BX_YARD_B]   = { 12.75f, 0.0f, 3.5f, 7.0f, 0.0f, 0.5f,  92, 118,  90, 0 },
+    [BX_PLAT]     = {  PLAT_X0, 0.0f, 1.6f, 1.8f, 0.0f, 0.3f, 222, 150,  64, 0 },
+
+    /* the climb: four blocks 0.45 higher each (a single jump clears 1.1), then a goal ledge */
+    [BX_B1]       = { 12.0f, -2.4f, 1.0f, 1.0f, 0.45f, 0.45f, 160, 136, 104, 0 },
+    [BX_B2]       = { 12.0f, -1.0f, 1.0f, 1.0f, 0.90f, 0.45f, 168, 142, 108, 0 },
+    [BX_B3]       = { 12.0f,  0.4f, 1.0f, 1.0f, 1.35f, 0.45f, 160, 136, 104, 0 },
+    [BX_B4]       = { 12.0f,  1.8f, 1.0f, 1.0f, 1.80f, 0.45f, 168, 142, 108, 0 },
+    [BX_GOAL]     = { 13.7f,  1.8f, 1.6f, 2.4f, 1.80f, 1.80f, 150, 116, 172, 0 },
+
+    [BX_VILLAGER] = {  4.2f, -1.8f, 0.5f, 0.5f, 1.1f, 1.1f, 0, 0, 0, BF_HIDDEN },
+    [BX_SHRINE]   = { -1.6f, -1.0f, 0.62f, 0.62f, 1.3f, 1.3f, 0, 0, 0, BF_HIDDEN },
+};
+#define NBOX BX_COUNT
+
+static int inside(Box *b, float x, float z, float pad) {
+    return x > b->cx - b->w * 0.5f - pad && x < b->cx + b->w * 0.5f + pad &&
+           z > b->cz - b->d * 0.5f - pad && z < b->cz + b->d * 0.5f + pad;
+}
+
+/* highest surface at or below feetY — used for things that only need "what is under
+   me" (the crate, coins), NOT for the player, who collides with the boxes properly */
+static float groundAt(float x, float z, float feetY) {
+    float best = -100.0f;
+    for (int i = 0; i < NBOX; i++)
+        if (inside(&boxes[i], x, z, PLAYER_R) && boxes[i].topY <= feetY + STEP_UP)
+            if (boxes[i].topY > best) best = boxes[i].topY;
+    return best;
+}
+
+/* ---- player collision ----------------------------------------------------------
+   The player is a box: PLAYER_R either side in x and z, PLAYER_H tall, feet at y.
+   It is tested against every solid on every axis, in the air as well as on the
+   ground. (The old rule only blocked boxes taller than "feet + step" sideways and only
+   landed on a box if the feet had been above it the frame before, so near the top of a
+   jump you could slide sideways into a ledge and then fall through its inside.) */
+static int overlapsBox(const Box *b, float x, float y, float z) {
+    return x + PLAYER_R > b->cx - b->w * 0.5f && x - PLAYER_R < b->cx + b->w * 0.5f &&
+           z + PLAYER_R > b->cz - b->d * 0.5f && z - PLAYER_R < b->cz + b->d * 0.5f &&
+           y + PLAYER_H > b->topY - b->h + EPS && y < b->topY - EPS;
+}
+
+static int hitAny(float x, float y, float z) {
+    for (int i = 0; i < NBOX; i++)
+        if (overlapsBox(&boxes[i], x, y, z)) return 1;
+    return 0;
+}
+
+/* highest top / lowest underside among the boxes overlapping the player there */
+static float hitsTop(float x, float y, float z, int *which) {
+    float best = -1000.0f;
+    for (int i = 0; i < NBOX; i++)
+        if (overlapsBox(&boxes[i], x, y, z) && boxes[i].topY > best) { best = boxes[i].topY; if (which) *which = i; }
+    return best;
+}
+static float hitsBottom(float x, float y, float z) {
+    float best = 1000.0f;
+    for (int i = 0; i < NBOX; i++)
+        if (overlapsBox(&boxes[i], x, y, z) && boxes[i].topY - boxes[i].h < best) best = boxes[i].topY - boxes[i].h;
+    return best;
+}
+
+/* ---- entities ----------------------------------------------------------------*/
+static float px, py, pz, vy;
+static int yawI, grounded, hp = MAX_HP, invuln;
+static int standBox = -1;       /* the box we stood on at the end of last frame (-1: none) */
+static int doorState;           /* 0 closed, 1 opening, 2 open */
+static int faceTarget;          /* where the character is turning to; persists so a turn finishes */
+#ifdef SCRIPT_FUZZ
+static long fuzzFrames, fuzzBad;     /* collision fuzz results, shown on the HUD */
+#endif
+static int polyUsed, vtxUsed, polyMax;   /* polygon / vertex RAM used by the last rendered frame */
+static int gameFps;            /* measured game frames per second, see fpsTick() */
+static int jumpsLeft = 2;       /* double jump: ground + one mid-air */
+static float walkPhase;
+static int walkBlend;
+
+/* ---- animation state ------------------------------------------------------------
+   The pose is a layered mix (see skeleton.c): locomotion = idle <-> walk by walkBlend,
+   and the air layer sits on top of it. Idle and the jump loop are time-driven, walk
+   is distance-driven so the feet stay planted. */
+enum { AIR_NONE, AIR_START, AIR_LOOP, AIR_LAND };
+#define JUMP_START_FRAMES  16      /* Jump_Start plays once over this many game frames  */
+#define JUMP_LAND_FRAMES   30      /* Jump_Land plays once, its tail faded into walking */
+#define FADE_FRAMES         5      /* cross-fade length when a clip is switched discretely */
+static int   airState, airT, airBlend, fadeW;
+static float idlePhase, airLoopPhase;
+
+/* throw: the pack's overhand Throw, mirrored to the left (carrying) hand and played as
+   an upper-body offset over walk/idle/jump. B starts it; the crate leaves the hand on
+   THROW_RELEASE_FRAME, when the hand is swinging through (clip phase ~0.37). */
+#define THROW_FRAMES         40    /* whole throw, game frames (clip played ~1.6x) */
+#define THROW_RELEASE_FRAME  15
+#define THROW_RAMP            5    /* ease the offset in: the trimmed clip starts mid wind-up */
+static int throwing, throwT, throwReleaseNow;
+static int attackPending;        /* the current swing is an attack: it lands on the release frame */
+static SkelMix curMix;
+static const char *animName = "idle";
+
+static float ix, iy, iz, ivx, ivy, ivz;
+static int held, itemRest;
+
+static float nx, nz;
+static int   nyaw;
+static int talkTimer, talkLine;
+static const char *talkText = "";
+
+/* the villager: a talkable placeholder (blocks, no skinning) who reacts to what you have done */
+static float vnx = 4.2f, vnz = -1.8f;
+static int   vnyaw;
+static int   goalReached, everKilled;
+
+/* coins */
+#define MAX_COINS 16
+#define COIN_H    0.20f          /* centre height above the surface it lies on */
+typedef struct { float x, y, z, vx, vy, vz; u8 on, rest, age; } Coin;
+static Coin coins[MAX_COINS];
+static int coinCount;
+
+#define ENEMY_HOME_X (-3.0f)
+#define ENEMY_HOME_Z   0.6f
+static int erespawnT;
+
+static float ex, ez, ey, evy;
+static int ehp = ENEMY_HP, estate;      /* 0 alive, 1 dying, 2 dead */
+static int eflash, eatkCool, edieTimer;
+
+static int frame;
+static float camX, camY, camZ;
+static int camYawI;
+static float camDist = CAM_DIST;     /* the boom length actually used: shortened when a solid is in the way */
+
+static char msg[40];
+static int msgTimer;
+
+static void say(const char *s, int frames) {
+    snprintf(msg, sizeof(msg), "%s", s);
+    msgTimer = frames;
+}
+
+static void respawn(void) {
+    px = 0.0f; py = 0.0f; pz = 0.0f;
+    vy = 0.0f; yawI = 0; faceTarget = 0; grounded = 1; jumpsLeft = 2;
+    hp = MAX_HP; invuln = 60; standBox = -1;
+    camX = px; camY = py; camZ = pz; camYawI = yawI;
+    walkPhase = 0.0f; walkBlend = 0;
+    airState = AIR_NONE; airT = 0; airBlend = 0; fadeW = 0; skelSetFade(0);
+    throwing = 0; throwT = 0; throwReleaseNow = 0; attackPending = 0; skelSetOverlay(NULL, 0, 0);
+}
+
+static void resetItem(void) {
+    ix = 0.2f; iy = 0.2f; iz = -1.2f;
+    ivx = ivy = ivz = 0.0f;
+    held = 0; itemRest = 0;
+}
+
+/* ---- input -------------------------------------------------------------------*/
+static u32 keys;
+static float tMoveX, tMoveZ;    /* touch-stick movement, in camera space */
+static int   tMoving, tFaceOff; /* and the facing offset that goes with it */
+
+static int touchIn(int x0, int y0, int x1, int y1, touchPosition *t) {
+    return t->px >= x0 && t->px < x1 && t->py >= y0 && t->py < y1;
+}
+
+static void readInput(void) {
+    scanKeys();
+    keys = keysHeld();
+
+    touchPosition t;
+    touchRead(&t);
+    tMoving = 0;
+    if (keys & KEY_TOUCH) {
+        if (t.px < 120) {                       /* left: movement stick */
+            int dx = t.px - 60, dy = t.py - 96;
+            if (abs(dx) > 14 || abs(dy) > 14) {
+                /* move in camera space: up = forward, left/right = strafe.
+                   The stick must NOT orbit the camera — a click near the edge
+                   of the zone used to spin the view, which looked like the
+                   character spinning. */
+                float fx = (float)cosLerp(camYawI) / 4096.0f;
+                float fz = (float)sinLerp(camYawI) / 4096.0f;
+                /* camera-right on the DS: measured, not assumed. libnds
+                   glRotateY rotates by -theta versus the maths convention, so
+                   screen-right is (-sin, cos) — see projects/numprobe. */
+                float rx = -fz, rz = fx;        /* camera-right */
+                if (abs(dx) > abs(dy)) {
+                    int s = (dx > 0) ? 1 : -1;
+                    tMoveX = rx * s; tMoveZ = rz * s;
+                    tFaceOff = (s > 0) ? 8192 : -8192;
+                } else {
+                    int s = (dy < 0) ? 1 : -1;
+                    tMoveX = fx * s; tMoveZ = fz * s;
+                    /* up keeps facing along the camera; down must turn around
+                       to face the way it is now walking — leaving this at 0
+                       made the character moonwalk toward the camera */
+                    tFaceOff = (s > 0) ? 0 : 16384;
+                }
+                tMoving = 1;
+            }
+        } else {                                /* right: action buttons */
+            if (touchIn(150, 8, 250, 62, &t))       keys |= KEY_X;
+            else if (touchIn(150, 62, 250, 124, &t)) keys |= KEY_A;
+            else if (touchIn(150, 124, 250, 184, &t)) keys |= KEY_B;
+        }
+    }
+}
+
+/* ---- animation ---------------------------------------------------------------*/
+/* Call once per game frame after physics. jumpedNow: a jump (or double jump) began
+   this frame. airNow: the character is not standing on anything. */
+static void animUpdate(int jumpedNow, int airNow) {
+    if (jumpedNow) {
+        /* (re)start the take-off. For a double jump the pose is still the air loop,
+           so freeze it and dissolve into the new take-off instead of snapping */
+        skelFreeze(); fadeW = 4096;
+        airState = AIR_START; airT = 0;
+    } else if (airNow && (airState == AIR_NONE || airState == AIR_LAND)) {
+        /* walked off a ledge (or fell out of a landing): straight to the air loop */
+        if (airState == AIR_LAND) { skelFreeze(); fadeW = 4096; }
+        airState = AIR_LOOP; airT = 0;
+    } else if (!airNow && (airState == AIR_START || airState == AIR_LOOP)) {
+        skelFreeze(); fadeW = 4096;
+        airState = AIR_LAND; airT = 0;
+    }
+
+    switch (airState) {
+    case AIR_START:
+        if (++airT >= JUMP_START_FRAMES) {
+            skelFreeze(); fadeW = 4096;     /* take-off -> air loop is a different clip */
+            airState = AIR_LOOP; airT = 0;
+        }
+        break;
+    case AIR_LAND:
+        airT++;
+        if (airT >= JUMP_LAND_FRAMES) { airState = AIR_NONE; airT = 0; }
+        break;
+    default: break;
+    }
+
+    /* weight of the air layer */
+    if (airState == AIR_LAND) {
+        /* hold the landing crouch, then fade it out into idle/walk. Running on: start
+           the fade almost at once (speeding the clip up instead made the crouch a jerk;
+           measured with the offline port of this state machine, see CHARACTER_PIPELINE.md) */
+        float fr = (float)airT / (float)JUMP_LAND_FRAMES;
+        float hold = (walkBlend > 2048) ? 0.12f : 0.35f;
+        airBlend = (fr < hold) ? 4096 : (int)(4096.0f * (1.0f - (fr - hold) / (1.0f - hold)));
+        if (airBlend < 0) airBlend = 0;
+    } else if (airState == AIR_NONE) {
+        airBlend -= 1024; if (airBlend < 0) airBlend = 0;
+    } else {
+        airBlend += 1024; if (airBlend > 4096) airBlend = 4096;
+    }
+
+    /* the dissolve from a frozen pose runs out over FADE_FRAMES */
+    if (fadeW > 0) { fadeW -= 4096 / FADE_FRAMES; if (fadeW < 0) fadeW = 0; }
+    skelSetFade(fadeW);
+
+    /* time-driven clips */
+    idlePhase += 1.0f / (60.0f * skelClips[SKEL_CLIP_IDLE].seconds);
+    idlePhase -= (float)(int)idlePhase;
+    airLoopPhase += 1.0f / (60.0f * skelClips[SKEL_CLIP_JUMPAIR].seconds);
+    airLoopPhase -= (float)(int)airLoopPhase;
+
+    /* weights: air on top, the rest shared between walk and idle. They sum to 4096 */
+    int wAir  = airBlend;
+    int wLoco = 4096 - wAir;
+    int wWalk = (walkBlend * wLoco) >> 12;
+    int wIdle = wLoco - wWalk;
+
+    SkelMix *m = &curMix;
+    m->n = 0;
+    if (wWalk) skelClipPose(&m->p[m->n++], SKEL_CLIP_WALK, walkPhase, wWalk);
+    if (wIdle) skelClipPose(&m->p[m->n++], SKEL_CLIP_IDLE, idlePhase, wIdle);
+    if (wAir) {
+        if (airState == AIR_LAND)
+            skelClipPose(&m->p[m->n++], SKEL_CLIP_JUMPLAND, (float)airT / (float)JUMP_LAND_FRAMES, wAir);
+        else if (airState == AIR_START)
+            skelClipPose(&m->p[m->n++], SKEL_CLIP_JUMPSTART, (float)airT / (float)JUMP_START_FRAMES, wAir);
+        else
+            skelClipPose(&m->p[m->n++], SKEL_CLIP_JUMPAIR, airLoopPhase, wAir);
+    }
+    if (m->n == 0) skelClipPose(&m->p[m->n++], SKEL_CLIP_IDLE, idlePhase, 4096);
+
+    animName = airBlend > 2048 ? (airState == AIR_LAND ? "land" : airState == AIR_START ? "jump" : "air")
+             : airBlend > 0    ? "air>"
+             : walkBlend > 3000 ? "walk" : walkBlend > 0 ? "walk/idle" : "idle";
+
+    /* the throw offset, added on top of everything above */
+    throwReleaseNow = 0;
+    if (throwing) {
+        throwT++;
+        if (throwT == THROW_RELEASE_FRAME) throwReleaseNow = 1;
+        if (throwT >= THROW_FRAMES) { throwing = 0; throwT = 0; attackPending = 0; }
+    }
+    if (throwing) {
+        int w = (throwT >= THROW_RAMP) ? 4096 : (throwT * 4096) / THROW_RAMP;
+        SkelPose tp;
+        skelClipPose(&tp, SKEL_CLIP_THROW, (float)throwT / (float)THROW_FRAMES, 4096);
+        skelSetOverlay(&tp, skelClips[SKEL_CLIP_THROWREF].first, w);
+        animName = attackPending ? "attack" : "throw";
+    } else {
+        skelSetOverlay(NULL, 0, 0);
+    }
+
+    m4x3 keep;                              /* keeps the hand matrix in step for skelFreeze */
+    skelHandMix(m, &keep);
+}
+
+/* ---- player ------------------------------------------------------------------*/
+
+/* one horizontal step, on one axis, against every solid. If something is in the way and
+   it is only a lip (<= STEP_UP when standing, <= AIR_STEP when a jump just misses a top),
+   climb it; otherwise stop. Axes are done separately so you slide along walls. */
+static void moveAxis(float dx, float dz) {
+    float nx2 = px + dx, nz2 = pz + dz;
+    if (!hitAny(nx2, py, nz2)) { px = nx2; pz = nz2; return; }
+
+#ifdef SCRIPT_MUTANT      /* test: the OLD behaviour, only ground-type boxes block you in the air */
+    if (!grounded) { px = nx2; pz = nz2; return; }
+#endif
+    float lim = grounded ? STEP_UP : (vy <= 0.03f ? AIR_STEP : 0.0f);
+    if (lim > 0.0f) {
+        float lift = hitsTop(nx2, py, nz2, 0) - py;
+        if (lift <= lim + EPS && !hitAny(nx2, py + lift + 2.0f * EPS, nz2)) {
+            px = nx2; pz = nz2; py += lift;
+        }
+    }
+}
+
+static void pushPlayer(float dx, float dz) { moveAxis(dx, 0.0f); moveAxis(0.0f, dz); }
+
+/* the door and the moving platform. Riders are carried by the amount the platform
+   moved; anything it moves into is pushed along instead of ending up inside it. */
+static void updateWorld(void) {
+    if (doorState == 1) {
+        boxes[BX_DOOR].topY -= 0.05f;
+        if (boxes[BX_DOOR].topY <= DOOR_OPEN_TOP) { boxes[BX_DOOR].topY = DOOR_OPEN_TOP; doorState = 2; }
+    }
+
+    float oldX = boxes[BX_PLAT].cx;
+    float sv = (float)sinLerp((frame * 150) & 32767) / 4096.0f;      /* ~3.6 s per round trip */
+    sv = sv * (1.5f - 0.5f * sv * sv);                               /* flatter at the ends: it dwells there */
+    boxes[BX_PLAT].cx = PLAT_X0 + PLAT_SWING * sv;
+    float ddx = boxes[BX_PLAT].cx - oldX;
+    if (itemRest && !held && inside(&boxes[BX_PLAT], ix, iz, 0.0f) &&
+        iy < boxes[BX_PLAT].topY + ITEM_HALF + 0.05f && iy > boxes[BX_PLAT].topY)
+        ix += ddx;                                                   /* a crate resting on it rides along */
+    if (standBox == BX_PLAT) px += ddx;
+    else if (overlapsBox(&boxes[BX_PLAT], px, py, pz)) px += ddx;
+}
+
+static void updatePlayer(void) {
+    int jumpedNow = 0, landedNow = 0;
+    float oldX = px, oldZ = pz;
+
+    if (hitAny(px, py, pz)) {          /* something moved into us: stand on top of it */
+        py = hitsTop(px, py, pz, 0); vy = 0.0f;
+    }
+
+    /* LEFT/RIGHT orbit the camera; the character turns to face its movement.
+       Nothing spins the world unless you ask it to. */
+    if (keys & KEY_LEFT)  camYawI = (camYawI - CAM_TURN) & 32767;
+    if (keys & KEY_RIGHT) camYawI = (camYawI + CAM_TURN) & 32767;
+
+    float fx = (float)cosLerp(camYawI) / 4096.0f;
+    float fz = (float)sinLerp(camYawI) / 4096.0f;
+
+    int moving = 0;
+    float dirX = 0.0f, dirZ = 0.0f;
+
+    if (tMoving) {
+        dirX = tMoveX; dirZ = tMoveZ; moving = 1;
+        faceTarget = (camYawI + tFaceOff) & 32767;
+    } else if (keys & KEY_UP) {
+        dirX = fx; dirZ = fz; moving = 1;
+        faceTarget = camYawI;
+    } else if (keys & KEY_DOWN) {
+        dirX = -fx; dirZ = -fz; moving = 1;
+        faceTarget = (camYawI + 16384) & 32767;
+    }
+
+    if (moving) {
+        moveAxis(dirX * WALK_SPEED, 0.0f);
+        moveAxis(0.0f, dirZ * WALK_SPEED);
+    }
+
+    /* turn towards the movement direction at a FIXED rate (no proportional
+       term, so it can neither whirl nor stall), and keep turning after the
+       stick is released so the character never freezes half-way round */
+    {
+        int dy = (faceTarget - yawI + 32768) & 32767;
+        if (dy > 16384) dy -= 32768;
+        if (dy > FACE_TURN)       yawI += FACE_TURN;
+        else if (dy < -FACE_TURN) yawI -= FACE_TURN;
+        else                      yawI = faceTarget;
+        yawI &= 32767;
+    }
+
+    /* double jump. Edge-triggered, otherwise holding A would burn both jumps
+       in consecutive frames. */
+    {
+        static u32 prevA;
+        int edge = (keys & KEY_A) && !(prevA & KEY_A);
+        prevA = keys;
+        if (edge && jumpsLeft > 0) {
+            vy = JUMP_IMPULSE;
+            grounded = 0;
+            jumpsLeft--;
+            jumpedNow = 1;
+        }
+    }
+
+    /* vertical: gravity, then resolve against every solid. Falling onto something lands
+       on the highest top that now overlaps; rising into something stops at its underside
+       (you bump your head and start to fall). Both work no matter how you got there. */
+    standBox = -1;
+    vy -= GRAVITY;
+    if (vy < -0.4f) vy = -0.4f;                 /* terminal speed: no tunnelling through thin boxes */
+    py += vy;
+    if (hitAny(px, py, pz)) {
+        if (vy <= 0.0f) {
+            py = hitsTop(px, py, pz, &standBox);
+            vy = 0.0f; jumpsLeft = 2; landedNow = 1;
+        } else {
+            py = hitsBottom(px, py, pz) - PLAYER_H;
+            vy = 0.0f;
+        }
+    }
+    grounded = landedNow;
+
+    /* fell in a hole or off the edge */
+    if (py < FALL_LIMIT) {
+        respawn();
+        say("careful...", 90);
+    }
+
+    /* walk cycle driven by ground actually covered */
+    float dx = px - oldX, dz = pz - oldZ;
+    float ax = dx < 0 ? -dx : dx, az = dz < 0 ? -dz : dz;
+    float dist = (ax > az) ? ax + 0.4142f * az : az + 0.4142f * ax;
+    walkPhase += dist / SKEL_STRIDE_WORLD;
+    walkPhase -= (float)(int)walkPhase;
+    walkBlend += (dist > 0.0002f) ? 700 : -420;
+    if (walkBlend > 4096) walkBlend = 4096;
+    if (walkBlend < 0) walkBlend = 0;
+
+    animUpdate(jumpedNow, !landedNow);
+
+    if (standBox == BX_GOAL) goalReached = 1;
+    if (invuln) invuln--;
+}
+
+/* ---- item --------------------------------------------------------------------*/
+/* the hand, in world space: take the baked handslot point for the current
+   playback position and put it through the same translate -> rotate -> scale
+   the character is drawn with */
+static void handWorld(float *hx, float *hy, float *hz) {
+    m4x3 hm;
+    skelHandMix(&curMix, &hm);
+    /* where the crate's CENTRE is: the hand origin plus the held offset taken along
+       the hand's own axes (the same thing drawCharacter does with glMultMatrix4x3 and
+       glTranslatef), so a crate that lets go does not jump */
+    const float k = 1.0f / 4096.0f;
+    float mx = (hm.m[9]  + (hm.m[0] * HELD_OFF_X + hm.m[3] * HELD_OFF_Y + hm.m[6] * HELD_OFF_Z)) * k;
+    float my = (hm.m[10] + (hm.m[1] * HELD_OFF_X + hm.m[4] * HELD_OFF_Y + hm.m[7] * HELD_OFF_Z)) * k;
+    float mz = (hm.m[11] + (hm.m[2] * HELD_OFF_X + hm.m[5] * HELD_OFF_Y + hm.m[8] * HELD_OFF_Z)) * k;
+
+    int th = (8192 - yawI) & 32767;
+    float c = (float)cosLerp(th) / 4096.0f;
+    float sn = (float)sinLerp(th) / 4096.0f;
+    float lx = mx * SKEL_SCALE, ly = my * SKEL_SCALE, lz = mz * SKEL_SCALE;
+    /* glRotateYi: x' = c*x + s*z,  z' = -s*x + c*z */
+    *hx = px + (c * lx + sn * lz);
+    *hy = py + ly;
+    *hz = pz + (-sn * lx + c * lz);
+}
+
+/* is the crate's centre inside a solid? (it may sit ON a top: that is not inside) */
+static int itemBlocked(float x, float y, float z) {
+    for (int i = 0; i < NBOX; i++)
+        if (inside(&boxes[i], x, z, ITEM_HALF * 0.8f) &&
+            y - ITEM_HALF < boxes[i].topY - 0.05f && y + ITEM_HALF > boxes[i].topY - boxes[i].h + 0.05f)
+            return 1;
+    return 0;
+}
+
+static void updateItem(void) {
+    if (held) {
+        /* ride the hand bone, so the crate swings with the walk instead of
+           hovering at a fixed height */
+        handWorld(&ix, &iy, &iz);
+        return;
+    }
+    if (itemRest) {
+        /* resting on something that has since moved away (the platform)? then fall */
+        float g0 = groundAt(ix, iz, iy);
+        if (iy > g0 + ITEM_HALF + 0.03f) { itemRest = 0; ivy = 0.0f; }
+        else return;
+    }
+
+    float prevY = iy;
+    ivy -= GRAVITY * 1.2f;
+    ix += ivx; iz += ivz; iy += ivy;
+
+    float g = groundAt(ix, iz, prevY);
+    if (g > -90.0f && iy <= g + ITEM_HALF) {
+        iy = g + ITEM_HALF;
+        if (ivy < -0.02f) {
+            ivy = -ivy * 0.35f;
+            ivx *= 0.6f; ivz *= 0.6f;
+        } else {
+            ivy = 0.0f;
+            if (ivx * ivx + ivz * ivz < 0.00002f) { ivx = ivz = 0.0f; itemRest = 1; }
+        }
+    }
+    /* walls */
+    if (itemBlocked(ix, iy, iz)) { ivx = -ivx * 0.4f; ivz = -ivz * 0.4f; ix -= ivx * 2.0f; iz -= ivz * 2.0f; }
+    if (iy < FALL_LIMIT) resetItem();
+}
+
+/* ---- npc ---------------------------------------------------------------------*/
+static const char *npcLines[] = {
+    "A visitor. Mind the bones.",
+    "Someone once. Now I keep watch.",
+    "Bring the crate up, we talk.",
+};
+
+static float dist2(float ax, float az, float bx, float bz) {
+    float dx = ax - bx, dz = az - bz;
+    return dx * dx + dz * dz;
+}
+
+static void updateNpc(void) {
+    /* face the player when close */
+    if (talkTimer) talkTimer--;
+}
+
+/* angle (libnds units, 0 = +x, 8192 = +z) of a direction, no libm: a small polynomial
+   for atan on 0..1 (error < 0.01 rad), then folded into the right quadrant */
+static int angleOf(float dx, float dz) {
+    float ax = dx < 0 ? -dx : dx, az = dz < 0 ? -dz : dz, a;
+    if (ax < 1e-5f && az < 1e-5f) return 0;
+    if (az <= ax) { float r = az / ax; a = r * (0.9724f - 0.1919f * r * r); }
+    else          { float r = ax / az; a = 1.5708f - r * (0.9724f - 0.1919f * r * r); }
+    if (dx < 0) a = 3.1416f - a;
+    if (dz < 0) a = -a;
+    return ((int)(a * 5215.19f)) & 32767;           /* 32768 / 2pi */
+}
+
+/* the villager turns to look at you when you are near, otherwise watches the door */
+static void updateVillager(void) {
+    int target = angleOf(DOOR_X - vnx, 0.0f - vnz);
+    if (dist2(px, pz, vnx, vnz) < 20.0f) target = angleOf(px - vnx, pz - vnz);
+    int d = (target - vnyaw + 32768) & 32767;
+    if (d > 16384) d -= 32768;
+    if (d > 700) vnyaw += 700; else if (d < -700) vnyaw -= 700; else vnyaw = target;
+    vnyaw &= 32767;
+}
+
+/* what the villager says depends on what you have done so far */
+static const char *villagerLine(int n) {
+    static const char *a[] = { "Hi! That east door is stuck.", "Try B right up against it.", "The shard guards some coins." };
+    static const char *b[] = { "It dropped coins! Grab them.", "Then try the east door." };
+    static const char *c[] = { "Ride the orange platform.", "Then climb the blocks." };
+    static const char *d[] = { "You made it up there!", "Quite the view, isn't it?" };
+    if (goalReached)                       return d[n % 2];
+    if (doorState != 0)                    return c[n % 2];
+    if (everKilled || coinCount > 0)       return b[n % 2];
+    return a[n % 3];
+}
+
+/* ---- coins -------------------------------------------------------------------*/
+static u32 rngState = 0x1234567u;
+static int rnd16(void) { rngState = rngState * 1664525u + 1013904223u; return (int)(rngState >> 16); }
+
+static void spawnCoin(float x, float y, float z, float vx, float vy, float vz, int rest) {
+    for (int i = 0; i < MAX_COINS; i++)
+        if (!coins[i].on) {
+            coins[i].x = x; coins[i].y = y; coins[i].z = z;
+            coins[i].vx = vx; coins[i].vy = vy; coins[i].vz = vz;
+            coins[i].on = 1; coins[i].rest = (u8)rest; coins[i].age = rest ? 255 : 0;
+            return;
+        }
+}
+
+/* a burst: each coin leaves in its own direction (evenly spread, a little jitter) */
+static void dropCoins(float x, float y, float z, int n) {
+    for (int k = 0; k < n; k++) {
+        int a = (k * 32768) / n + (rnd16() & 2047);
+        float sp = 0.022f + (float)(rnd16() & 15) * 0.0016f;
+        spawnCoin(x, y, z,
+                  (float)cosLerp(a) / 4096.0f * sp, 0.075f + (float)(rnd16() & 7) * 0.006f,
+                  (float)sinLerp(a) / 4096.0f * sp, 0);
+    }
+}
+
+static void updateCoins(void) {
+    for (int i = 0; i < MAX_COINS; i++) {
+        Coin *c = &coins[i];
+        if (!c->on) continue;
+        if (!c->rest) {
+            c->vy -= GRAVITY;
+            c->x += c->vx; c->y += c->vy; c->z += c->vz;
+            float g = groundAt(c->x, c->z, c->y);
+            if (g > -90.0f && c->y <= g + COIN_H) {
+                c->y = g + COIN_H;
+                if (c->vy < -0.03f) { c->vy = -c->vy * 0.45f; c->vx *= 0.7f; c->vz *= 0.7f; }
+                else { c->vy = 0.0f; c->vx = c->vz = 0.0f; c->rest = 1; }
+            }
+            if (c->y < FALL_LIMIT) { c->on = 0; continue; }
+        }
+        if (c->age < 255) c->age++;
+        float dx = px - c->x, dz = pz - c->z, d2 = dx * dx + dz * dz;
+        int level = c->y > py - 0.25f && c->y < py + PLAYER_H;       /* roughly at body height */
+        if (c->rest && level && c->age > 30 && d2 < 0.9f * 0.9f && d2 > 0.0001f) {   /* a little magnet once it has settled */
+            c->x += dx * 0.07f; c->z += dz * 0.07f;
+        }
+        if (level && c->age > 22 && d2 < 0.5f * 0.5f) {      /* a moment of burst before they can be grabbed */
+            c->on = 0; coinCount++;
+            say("coin!", 25);
+        }
+    }
+}
+
+/* ---- enemy -------------------------------------------------------------------*/
+static void updateEnemy(void) {
+    if (estate == 0) {
+        float d = dist2(px, pz, ex, ez);
+        if (d < 10.0f) {                     /* aggro when you get close */
+            float dx = px - ex, dz = pz - ez;
+            float nx2 = dx, nz2 = dz;
+            /* normalise without libm */
+            float m = (dx < 0 ? -dx : dx);
+            if ((dz < 0 ? -dz : dz) > m) m = (dz < 0 ? -dz : dz);
+            if (m > 0.0001f) { nx2 /= m; nz2 /= m; }
+            if (dist2(px, pz, ex, ez) > 0.62f * 0.62f) {   /* stop, don't overlap */
+                ex += nx2 * 0.012f;
+                ez += nz2 * 0.012f;
+            }
+            if (dist2(px, pz, ex, ez) < 0.85f * 0.85f && eatkCool == 0 && !invuln) {
+                hp--; invuln = 70; eatkCool = 100;
+                float kb = 0.10f;
+                pushPlayer(nx2 * kb, nz2 * kb);
+                if (hp <= 0) { respawn(); say("he got you. try again.", 120); }
+                else say("that hurt.", 60);
+            }
+        }
+        if (eatkCool) eatkCool--;
+    } else if (estate == 1) {
+        if (--edieTimer <= 0) { estate = 2; erespawnT = 0; }
+    } else if (estate == 2) {
+        /* it comes back after a while, but not in your face: that is the coin source */
+        if (++erespawnT > 900 && dist2(px, pz, ENEMY_HOME_X, ENEMY_HOME_Z) > 25.0f) {
+            estate = 0; ehp = ENEMY_HP; ex = ENEMY_HOME_X; ez = ENEMY_HOME_Z; eflash = 20; eatkCool = 60;
+        }
+    }
+    if (eflash) eflash--;
+}
+
+/* ---- actions -----------------------------------------------------------------*/
+/* the crate leaves the hand: from where the hand (and so the drawn crate) actually is,
+   along the way the character faces */
+static void releaseCrate(void) {
+    float fx = (float)cosLerp(yawI) / 4096.0f;
+    float fz = (float)sinLerp(yawI) / 4096.0f;
+    held = 0; itemRest = 0;                 /* ix, iy, iz are already the hand-held position */
+    ivx = fx * 0.085f; ivz = fz * 0.085f; ivy = 0.055f;
+    say("thrown", 50);
+}
+
+/* What would B do right now? The on-screen prompt and the action both ask this one
+   function, so they can never disagree about the radius (a prompt that promises an
+   action that then does nothing was an earlier bug). The nearest thing in range wins. */
+enum { IT_NONE, IT_CRATE, IT_DOOR, IT_VILLAGER, IT_SHRINE };
+#define DOOR_REACH     1.5f      /* measured to a point just in front of the door */
+#define VILLAGER_REACH 1.6f
+static int interactTarget(void) {
+    float best = 1e9f, d;
+    int tgt = IT_NONE;
+    d = dist2(px, pz, ix, iz);
+    if (d < INTERACT_R * INTERACT_R && d < best) { best = d; tgt = IT_CRATE; }
+    d = dist2(px, pz, DOOR_X - 0.4f, 0.0f);
+    if (doorState == 0 && d < DOOR_REACH * DOOR_REACH && d < best) { best = d; tgt = IT_DOOR; }
+    d = dist2(px, pz, vnx, vnz);
+    if (d < VILLAGER_REACH * VILLAGER_REACH && d < best) { best = d; tgt = IT_VILLAGER; }
+    d = dist2(px, pz, nx, nz);
+    if (d < (INTERACT_R + 1.0f) * (INTERACT_R + 1.0f) && d < best) { best = d; tgt = IT_SHRINE; }
+    return tgt;
+}
+
+static void doUse(void) {
+    if (held) {                             /* start the throw: the crate leaves on THROW_RELEASE_FRAME */
+        if (!throwing) { throwing = 1; throwT = 0; }
+        return;
+    }
+    switch (interactTarget()) {
+    case IT_CRATE:
+        held = 1;
+        say("picked up - B to throw", 80);
+        break;
+    case IT_DOOR:
+        doorState = 1;
+        say("the door grinds open", 90);
+        break;
+    case IT_VILLAGER:
+        talkText = villagerLine(talkLine++);
+        talkTimer = 240;
+        break;
+    case IT_SHRINE:
+        talkText = npcLines[talkLine++ % 3];
+        talkTimer = 240;
+        break;
+    default:
+        say("nothing to use here", 50);
+    }
+}
+
+/* X plays the same swing as the throw; the hit is decided at the release frame, when the
+   arm is passing through, using where you and the enemy are THEN. */
+static void resolveAttack(void) {
+    if (estate != 0) { say("nothing to fight", 50); return; }
+    if (dist2(px, pz, ex, ez) < 1.3f * 1.3f) {
+        float fx = (float)cosLerp(yawI) / 4096.0f;
+        float fz = (float)sinLerp(yawI) / 4096.0f;
+        float dx = ex - px, dz = ez - pz;
+        float m = (dx < 0 ? -dx : dx);
+        if ((dz < 0 ? -dz : dz) > m) m = (dz < 0 ? -dz : dz);
+        if (m > 0.001f) { dx /= m; dz /= m; }
+        if (dx * fx + dz * fz > 0.15f) {
+            ehp--; eflash = 14;
+            if (ehp <= 0) {
+                estate = 1; edieTimer = 30; everKilled = 1;
+                dropCoins(ex, ey + 0.6f, ez, 5);
+                say("it falls apart. coins!", 100);
+            }
+            else say("hit!", 40);
+        } else say("you swing at air", 40);
+    } else say("nothing to fight", 40);
+}
+
+static void doAttack(void) {
+    if (throwing) return;                   /* a swing or throw is already under way */
+    throwing = 1; throwT = 0; attackPending = 1;
+}
+
+/* ---- drawing -----------------------------------------------------------------*/
+static void drawBox(const Box *b) {
+    static const float V[8][3] = {
+        {-0.5f,-0.5f, 0.5f},{ 0.5f,-0.5f, 0.5f},{ 0.5f,-0.5f,-0.5f},{-0.5f,-0.5f,-0.5f},
+        {-0.5f, 0.5f, 0.5f},{ 0.5f, 0.5f, 0.5f},{ 0.5f, 0.5f,-0.5f},{-0.5f, 0.5f,-0.5f}
+    };
+    static const int F[6][4] = {
+        {4,5,6,7},{0,1,5,4},{1,2,6,5},{2,3,7,6},{3,0,4,7},{0,3,2,1}
+    };
+    static const int shade[6] = {255, 215, 180, 145, 115, 95};
+
+    glPushMatrix();
+    glTranslatef(b->cx, b->topY - b->h * 0.5f, b->cz);
+    glScalef(b->w, b->h, b->d);
+    for (int f = 0; f < 6; f++) {
+        glColor3b((u8)((b->r * shade[f]) >> 8),
+                  (u8)((b->g * shade[f]) >> 8),
+                  (u8)((b->b * shade[f]) >> 8));
+        glBegin(GL_QUAD);
+        for (int v = 0; v < 4; v++) {
+            const float *p = V[F[f][v]];
+            glVertex3v16(floattov16(p[0]), floattov16(p[1]), floattov16(p[2]));
+        }
+        glEnd();
+    }
+    glPopMatrix(1);
+}
+
+static void drawCharacter(float x, float y, float z, int yaw, const SkelMix *mix,
+                          int tr, int tg, int tb) {
+    glPushMatrix();
+    glTranslatef(x, y, z);
+    /* glRotateYi takes libnds units (32768 = 360 deg). glRotateY takes
+       DEGREES as a float — passing it libnds units spun the model 91x too far
+       (the "character spins" bug). glRotateYi(t) maps local +Z to
+       (sin t, cos t); the game's facing vector is (cos yaw, sin yaw), so
+       t = 8192 - yaw. */
+    glRotateYi((8192 - yaw) & 32767);
+    glScalef(SKEL_SCALE, SKEL_SCALE, SKEL_SCALE);
+    skelDrawMix(mix, tr, tg, tb);
+
+    if (held) {
+        /* a child of the hand: same matrix stack, same lerp, same blend as the
+           mesh, so it cannot lag. The offset hangs it from the fingers; it is
+           expressed in the hand's own axes (frame-0 model-down = (-0.96,-0.28,0)). */
+        m4x3 hm;
+        skelHandMix(mix, &hm);
+        glPushMatrix();
+        glMultMatrix4x3(&hm);
+        glTranslatef(HELD_OFF_X, HELD_OFF_Y, HELD_OFF_Z);
+        glScalef(0.32f / SKEL_SCALE, 0.32f / SKEL_SCALE, 0.32f / SKEL_SCALE);
+        Box cb = {0, 0, 1, 1, 0.5f, 1.0f, 226, 196, 96};
+        drawBox(&cb);
+        glPopMatrix(1);
+    }
+    glPopMatrix(1);
+}
+
+/* the enemy placeholder: a floating dark shard with a burning eye. Keeps every
+   behaviour (chases, hits, dies in three) but costs ~24 triangles instead of
+   1,900 — two copies of the character halved the frame rate. */
+static void drawEnemy(void) {
+    if (estate == 2) return;
+    int ph = (frame >> 1) & 31;
+    float bob = (ph < 16 ? ph : 31 - ph) * 0.006f;
+    float y = ey + 0.62f + bob;
+    int flash = eflash ? 60 : 0;
+
+    Box body = { ex, ez, 0.46f, 0.46f, y + 0.23f, 0.46f, 186 + flash, 62, 66 };
+    Box horn = { ex, ez, 0.20f, 0.20f, y + 0.62f, 0.20f, 220 + flash, 90, 80 };
+    Box eye  = { ex, ez, 0.26f, 0.08f, y + 0.10f, 0.09f, 255, 210, 150 };
+    drawBox(&body); drawBox(&horn); drawBox(&eye);
+}
+
+static void drawItem(void) {
+    if (held) return;               /* drawn as a child of the hand in drawCharacter */
+    glPushMatrix();
+    glTranslatef(ix, iy, iz);
+    glRotateYi((frame * 200) & 32767);
+    glScalef(0.32f, 0.32f, 0.32f);
+    Box b = {0, 0, 1, 1, 0.5f, 1.0f, 226, 196, 96};
+    drawBox(&b);
+    glPopMatrix(1);
+}
+
+/* the talker: three stone blocks and a glowing slit. A second copy of the
+   character costs another 1,900 triangles against a per-frame polygon budget,
+   and two of them on screen was eating into the frame rate for no gameplay. */
+static void drawShrine(void) {
+    Box base   = { nx, nz, 0.72f, 0.72f, 0.18f, 0.18f, 118, 116, 108 };
+    Box pillar = { nx, nz, 0.36f, 0.36f, 1.02f, 0.84f, 136, 132, 120 };
+    Box cap    = { nx, nz, 0.56f, 0.56f, 1.26f, 0.24f, 150, 146, 132 };
+    Box slit   = { nx, nz, 0.22f, 0.05f, 0.94f, 0.06f,  70, 230, 190 };
+    drawBox(&base); drawBox(&pillar); drawBox(&cap); drawBox(&slit);
+}
+
+/* The geometry engine stores at most 2048 polygons a frame and silently drops the rest.
+   The character alone is ~1.9k, so the world must be cheap: back faces are culled in
+   the geometry stage (they then never reach polygon RAM: 3 faces per box, not 6), and
+   boxes far from the camera are not submitted at all. */
+#define DRAW_RANGE 17.0f
+static void drawWorldBoxes(void) {
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(0));
+    float cfx = (float)cosLerp(camYawI) / 4096.0f, cfz = (float)sinLerp(camYawI) / 4096.0f;
+    float eyeX = camX - cfx * camDist, eyeZ = camZ - cfz * camDist;
+    for (int i = 0; i < NBOX; i++) {
+        const Box *b = &boxes[i];
+        if (b->flags & BF_HIDDEN) continue;
+        if (i == BX_DOOR && doorState == 2) continue;            /* sunk into the floor: nothing to see */
+        float dx = b->cx - camX, dz = b->cz - camZ;
+        float reach = DRAW_RANGE + (b->w > b->d ? b->w : b->d) * 0.5f;
+        if (dx * dx + dz * dz > reach * reach) continue;
+        /* behind the camera: the whole box lies on the far side of the eye plane. The
+           eye plane is shifted back by the box's half-diagonal, so nothing visible is lost */
+        float half = (b->w + b->d) * 0.71f * 0.5f + 0.2f;
+        if ((b->cx - eyeX) * cfx + (b->cz - eyeZ) * cfz < -half) continue;
+        drawBox(b);
+    }
+}
+
+/* the villager: eight blocks, a hat and a dark visor where the face would be. Drawn in a
+   local frame (x right, y up, +z forward) and turned by vnyaw, like the skeleton. */
+static void drawVillager(void) {
+    int ph = (frame >> 2) & 15;
+    float bob = (ph < 8 ? ph : 15 - ph) * 0.003f;            /* idle breathing */
+    glPushMatrix();
+    glTranslatef(vnx, bob, vnz);
+    glRotateYi((8192 - vnyaw) & 32767);
+    Box legs  = {  0.00f, 0.00f, 0.30f, 0.16f, 0.34f, 0.34f,  70,  70, 110, 0 };
+    Box body  = {  0.00f, 0.00f, 0.40f, 0.24f, 0.82f, 0.48f, 214, 120,  60, 0 };
+    Box armL  = { -0.27f, 0.00f, 0.10f, 0.14f, 0.80f, 0.44f, 190, 104,  52, 0 };
+    Box armR  = {  0.27f, 0.00f, 0.10f, 0.14f, 0.80f, 0.44f, 190, 104,  52, 0 };
+    Box head  = {  0.00f, 0.00f, 0.30f, 0.28f, 1.14f, 0.32f, 232, 192, 152, 0 };
+    Box visor = {  0.00f, 0.15f, 0.22f, 0.02f, 1.05f, 0.07f,  50,  40,  44, 0 };
+    Box brim  = {  0.00f, 0.00f, 0.42f, 0.40f, 1.22f, 0.07f, 120,  80,  48, 0 };
+    Box hat   = {  0.00f, 0.00f, 0.24f, 0.24f, 1.40f, 0.18f, 140,  92,  52, 0 };
+    drawBox(&legs); drawBox(&body); drawBox(&armL); drawBox(&armR);
+    drawBox(&head); drawBox(&visor); drawBox(&brim); drawBox(&hat);
+    glPopMatrix(1);
+}
+
+/* a coin: a spinning hexagon, two polygons, light on top and darker below. Both faces
+   are drawn (no culling), so it reads from every side as it turns. */
+static void drawCoins(void) {
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(0));
+    for (int i = 0; i < MAX_COINS; i++) {
+        const Coin *c = &coins[i];
+        if (!c->on) continue;
+        float bob = c->rest ? (float)sinLerp((frame * 420 + i * 5000) & 32767) / 4096.0f * 0.035f : 0.0f;
+        glPushMatrix();
+        glTranslatef(c->x, c->y + bob, c->z);
+        glRotateYi((frame * 700 + i * 3000) & 32767);
+        glBegin(GL_QUAD);                                        /* upper half */
+        glColor3b(255, 236, 120);
+        glVertex3v16(floattov16(-0.20f), floattov16(0.0f), 0);
+        glVertex3v16(floattov16( 0.20f), floattov16(0.0f), 0);
+        glColor3b(255, 215, 60);
+        glVertex3v16(floattov16( 0.10f), floattov16(0.115f), 0);
+        glVertex3v16(floattov16(-0.10f), floattov16(0.115f), 0);
+        glEnd();
+        glBegin(GL_QUAD);                                        /* lower half */
+        glColor3b(255, 200, 40);
+        glVertex3v16(floattov16(-0.20f), floattov16(0.0f), 0);
+        glVertex3v16(floattov16(-0.10f), floattov16(-0.17f), 0);
+        glColor3b(215, 150, 20);
+        glVertex3v16(floattov16( 0.10f), floattov16(-0.17f), 0);
+        glVertex3v16(floattov16( 0.20f), floattov16(0.0f), 0);
+        glEnd();
+        glPopMatrix(1);
+    }
+}
+
+static void drawScene(void) {
+    drawWorldBoxes();
+
+    drawItem();
+    drawShrine();
+    drawVillager();
+
+    drawEnemy();
+    drawCoins();
+
+    drawCharacter(px, py, pz, yawI, &curMix, 256, 256, 256);
+}
+
+static void applyCamera(void) {
+    camX += (px - camX) * 0.25f;
+    camY += (py - camY) * 0.20f;
+    camZ += (pz - camZ) * 0.25f;
+
+    float fx = (float)cosLerp(camYawI) / 4096.0f;
+    float fz = (float)sinLerp(camYawI) / 4096.0f;
+    /* Camera collision. Walk outward from the player along the camera boom and stop short of
+       the first solid (a fence, a wall, a ledge) so the lens never ends up inside geometry.
+       It retracts at once and eases back out, so it does not pump. */
+    float hitLen = CAM_DIST;
+    {
+        float y0 = camY + 0.95f, y1 = camY + CAM_HEIGHT;
+        for (int k = 1; k <= 14; k++) {
+            float t = (float)k / 14.0f;
+            float sx = camX - fx * CAM_DIST * t, sz = camZ - fz * CAM_DIST * t, sy = y0 + (y1 - y0) * t;
+            int blocked = 0;
+            for (int i = 0; i < NBOX && !blocked; i++) {
+                const Box *b = &boxes[i];
+                if ((b->flags & BF_HIDDEN) || (i == BX_DOOR && doorState == 2)) continue;
+                if (inside((Box *)b, sx, sz, 0.25f) && sy > b->topY - b->h - 0.25f && sy < b->topY + 0.25f) blocked = 1;
+            }
+            if (blocked) { hitLen = CAM_DIST * (float)(k - 1) / 14.0f; break; }
+        }
+        if (hitLen < 1.2f) hitLen = 1.2f;
+    }
+    if (hitLen < camDist) camDist = hitLen;
+    else { float up = hitLen - camDist; camDist += up > 0.06f ? 0.06f : up; }
+    float dist = camDist;
+    /* 1.7 keeps the eye above every wall in the arena; lower and the camera
+       ends up inside the ledge, which fills the screen with one box */
+#ifdef SCRIPT_EYE_X                 /* test: any camera at all (overview shots) */
+    gluLookAt(SCRIPT_EYE_X, SCRIPT_EYE_Y, SCRIPT_EYE_Z, SCRIPT_AT_X, SCRIPT_AT_Y, SCRIPT_AT_Z, 0.0f, 1.0f, 0.0f);
+    return;
+#endif
+#ifdef SCRIPT_SIDEWAYS               /* test: high side-on view so no wall hides the hand */
+    gluLookAt(camX - fx * 2.6f, camY + 2.6f, camZ - fz * 2.6f,
+              camX,             camY + 0.80f, camZ,
+              0.0f, 1.0f, 0.0f);
+    return;
+#endif
+    gluLookAt(camX - fx * dist, camY + CAM_HEIGHT, camZ - fz * dist,
+              camX,             camY + 0.95f, camZ,
+              0.0f, 1.0f, 0.0f);
+}
+
+/* ---- hud ---------------------------------------------------------------------*/
+static void drawHud(void) {
+    static int last = -100;
+    if (frame - last < 8) return;
+    last = frame;
+
+    consoleClear();
+    iprintf("\x1b[0;1H");
+    for (int i = 0; i < MAX_HP; i++) iprintf(i < hp ? "\x1b[32m#" : "\x1b[31m.");
+    iprintf("\x1b[39m   enemy ");
+    for (int i = 0; i < ENEMY_HP; i++)
+        iprintf(i < ehp && estate == 0 ? "\x1b[31m#" : "\x1b[30m.");
+
+    /* touch layout hints, roughly where the zones are */
+    iprintf("\x1b[6;3H  \x1b[33m+\x1b[39m");
+    iprintf("\x1b[7;1H \x1b[33m< + >\x1b[39m");
+    iprintf("\x1b[8;3H  \x1b[33m+\x1b[39m");
+    iprintf("\x1b[10;1H  joypad");
+    iprintf("\x1b[11;1H  L/R camera");
+    iprintf("\x1b[12;1H  U/D walk");
+
+    iprintf("\x1b[4;19H\x1b[35m[ X ]\x1b[39m attack");
+    iprintf("\x1b[8;19H\x1b[35m[ A ]\x1b[39m jump");
+    iprintf("\x1b[12;19H\x1b[35m[ B ]\x1b[39m use");
+
+    if (talkTimer)
+        iprintf("\x1b[17;1H\x1b[36m\"%s\"", talkText);
+    else if (msgTimer)
+        iprintf("\x1b[17;1H%s", msg);
+    else if (held)
+        iprintf("\x1b[17;1H> carrying (B throws)   ");
+    else switch (interactTarget()) {
+    case IT_CRATE:    iprintf("\x1b[17;1H> B: pick up");   break;
+    case IT_DOOR:     iprintf("\x1b[17;1H> B: open the door"); break;
+    case IT_VILLAGER:
+    case IT_SHRINE:   iprintf("\x1b[17;1H> B: talk");      break;
+    default:
+        if (estate == 0 && dist2(px, pz, ex, ez) < 2.0f)
+            iprintf("\x1b[17;1H> X: attack");
+    }
+
+    iprintf("\x1b[19;1H\x1b[37manim %-10s", animName);
+    iprintf("\x1b[20;1H\x1b[37mpoly %4d/2048 max %4d  ", polyUsed, polyMax);
+    iprintf("\x1b[21;1H\x1b[37mpos %d.%d/%d.%d y%d.%d yaw%d cam%d",
+            (int)px, abs((int)(px * 10) % 10), (int)pz, abs((int)(pz * 10) % 10),
+            (int)py, abs((int)(py * 10) % 10),
+            (yawI * 360) / 32768, (camYawI * 360) / 32768);
+    iprintf("\x1b[1;1H\x1b[33mcoins %d", coinCount);
+#ifdef SCRIPT_DEBUG_ENEMY
+    iprintf("\x1b[2;1H\x1b[37me %d,%d s%d hp%d yaw%d   ", (int)(ex*10), (int)(ez*10), estate, ehp, (yawI*360)/32768);
+#endif
+#ifdef SCRIPT_FUZZ
+    iprintf("\x1b[18;1H\x1b[33mfuzz %ld bad %ld   ", fuzzFrames, fuzzBad);
+#endif
+    iprintf("\x1b[22;1H\x1b[37m %s", goalReached ? "obj: you made it up here!"
+                                : doorState != 0 ? "obj: cross the pit, climb up"
+                                : (everKilled || coinCount) ? "obj: open the east door (B)"
+                                : "obj: beat the shard (X)");
+    iprintf("\x1b[23;1H\x1b[37mbuild %s  fps %2d \x1b[39m", __TIME__, gameFps);
+}
+
+/* ---- frame-rate meter ----------------------------------------------------------
+   Real game frames per second, from hardware timers (works on a real DS too).
+   Counts loop iterations, not vblanks: a frame that overruns 1/60 s makes the
+   loop wait for the next vblank, so a slow scene reads 30 here while an emulator
+   or the console would still report 60 display refreshes. TIMER0 runs at
+   32.728 kHz (bus clock / 1024) and TIMER1 counts its overflows -> 32-bit tick. */
+static void fpsInit(void) {
+    TIMER_DATA(0) = 0; TIMER_DATA(1) = 0;
+    TIMER_CR(0) = TIMER_ENABLE | TIMER_DIV_1024;
+    TIMER_CR(1) = TIMER_ENABLE | TIMER_CASCADE;
+}
+static u32 fpsTicks(void) {
+    u32 hi, lo;
+    do { hi = TIMER_DATA(1); lo = TIMER_DATA(0); } while (hi != TIMER_DATA(1));
+    return (hi << 16) | lo;
+}
+static void fpsTick(void) {
+    static u32 t0; static int n;
+    n++;
+    u32 now = fpsTicks();
+    if (now - t0 >= 32728) {                     /* one second elapsed */
+        gameFps = (int)(((u64)n * 32728 + (now - t0) / 2) / (now - t0));
+        t0 = now; n = 0;
+    }
+}
+
+#ifdef SCRIPT_FUZZ
+/* Collision fuzz, run by the real game code (compiled out of real builds): random walking
+   and jumping, half of it aimed at a random solid, restarting at random places with the
+   door alternately open and closed. Every frame in which the player's box overlaps any
+   solid counts as a violation. The result is printed on the HUD. */
+static int fuzzHold, fuzzMove;
+static void fuzzStep(void) {
+    if (fuzzFrames % 900 == 0) {
+        px = -5.0f + (float)(rnd16() % 1900) * 0.01f;
+        pz = -3.5f + (float)(rnd16() % 700) * 0.01f;
+        py = 3.5f; vy = 0.0f;
+        int open = (int)((fuzzFrames / 900) & 1);
+        doorState = open ? 2 : 0;
+        boxes[BX_DOOR].topY = open ? DOOR_OPEN_TOP : DOOR_CLOSED_TOP;
+    }
+    if (fuzzHold-- <= 0) {
+        fuzzHold = 15 + rnd16() % 50;
+        fuzzMove = (rnd16() % 4) != 0;
+        if (rnd16() & 1) {                                   /* aim at something solid */
+            const Box *tb = &boxes[rnd16() % BX_COUNT];
+            camYawI = angleOf(tb->cx - px, tb->cz - pz);
+        } else camYawI = rnd16() & 32767;
+    }
+    keys = fuzzMove ? KEY_UP : 0;
+    if (rnd16() % 100 < 4) keys |= KEY_A;
+    tMoving = 0;
+    frame++;
+    updateWorld();
+    updatePlayer();
+    fuzzFrames++;
+    if (hitAny(px, py, pz)) fuzzBad++;
+}
+#endif
+
+/* ---- main --------------------------------------------------------------------*/
+int main(void) {
+    videoSetMode(MODE_0_3D);
+    vramSetBankA(VRAM_A_TEXTURE);
+
+    glInit();
+    skelInit();
+    glEnable(GL_ANTIALIAS);
+    glClearColor(20, 24, 40, 31);
+    glClearPolyID(63);
+    glClearDepth(0x7FFF);
+    glViewport(0, 0, 255, 191);
+
+    glMatrixMode(GL_PROJECTION);
+    glLoadIdentity();
+    gluPerspective(60, 256.0 / 192.0, 0.3, 40);
+    glMatrixMode(GL_MODELVIEW);
+
+    videoSetModeSub(MODE_0_2D);
+    vramSetBankC(VRAM_C_SUB_BG);
+    consoleInit(NULL, 0, BgType_Text4bpp, BgSize_T_256x256, 15, 2, false, true);
+
+    fpsInit();
+    respawn();
+    resetItem();
+    nx = -1.6f; nz = -1.0f; nyaw = 16384;
+    ex = ENEMY_HOME_X; ez = ENEMY_HOME_Z; ey = 0.0f; evy = 0.0f;
+    vnyaw = angleOf(DOOR_X - vnx, 0.0f - vnz);
+    /* three coins on the goal ledge, for the climb */
+    spawnCoin(13.3f, 1.8f + COIN_H, 1.2f, 0, 0, 0, 1);
+    spawnCoin(13.9f, 1.8f + COIN_H, 1.8f, 0, 0, 0, 1);
+    spawnCoin(13.3f, 1.8f + COIN_H, 2.4f, 0, 0, 0, 1);
+
+    say("B near things | X to fight", 180);
+
+    while (1) {
+        swiWaitForVBlank();
+        frame++;
+        fpsTick();
+
+        readInput();
+#ifdef SCRIPT_FUZZ
+        for (int k = 0; k < SCRIPT_FUZZ; k++) fuzzStep();
+#endif
+#ifdef SCRIPT_FREEZE_AT
+        /* deterministic animation test (compiled out of real builds; define the
+           SCRIPT_* values in include/script_cfg.h): scripted jumps and walking, then
+           freeze the simulation on a chosen frame so a screenshot shows the exact pose */
+        {
+            keys = 0; tMoving = 0;
+#ifndef SCRIPT_KEEP_ENEMY
+            ex = -30.0f; ez = -30.0f;      /* enemy out of shot */
+#endif
+#ifdef SCRIPT_CAMYAW
+            camYawI = SCRIPT_CAMYAW;                                /* e.g. 8192: profile view */
+#endif
+#ifdef SCRIPT_HOLD
+            if (frame < 5) held = 1;                              /* grab it once, so it can be thrown */
+#endif
+#ifdef SCRIPT_LOOP        /* endless walk bursts + jumps: worst-case blend load, for fps sampling */
+            if (frame % 50 == 0) keys |= KEY_A;
+            if (frame % 100 == 5) held = 1;                       /* re-grab the crate ... */
+            if (frame % 100 == 10) keys |= KEY_B;                 /* ... and throw it again */
+            if (frame % 100 < 25) keys |= KEY_DOWN; else if (frame % 100 >= 50 && frame % 100 < 75) keys |= KEY_UP;
+#endif
+            if (frame == SCRIPT_JUMP1_AT) keys |= KEY_A;
+#ifdef SCRIPT_TELE_AT
+            if (frame == SCRIPT_TELE_AT) { px = SCRIPT_TX; py = SCRIPT_TY; pz = SCRIPT_TZ; vy = 0.0f; }
+#endif
+#ifdef SCRIPT_DOOR_AT
+            if (frame == SCRIPT_DOOR_AT && doorState == 0) doorState = 1;
+#endif
+#ifdef SCRIPT_X_AT
+            if (frame >= SCRIPT_X_AT && frame < SCRIPT_X_AT + 90 && (frame % 15) == 0) keys |= KEY_X;
+#endif
+#ifdef SCRIPT_B_AT
+            if (frame == SCRIPT_B_AT) keys |= KEY_B;
+#endif
+#ifdef SCRIPT_JUMP2_AT
+            if (frame == SCRIPT_JUMP2_AT) keys |= KEY_A;
+#endif
+#ifdef SCRIPT_FWD_FROM
+            if (frame >= SCRIPT_FWD_FROM && frame < SCRIPT_FWD_TO) keys |= KEY_UP;
+#endif
+#ifdef SCRIPT_WALK_FROM
+            if (frame >= SCRIPT_WALK_FROM && frame < SCRIPT_WALK_TO) keys |= KEY_DOWN;
+#endif
+            if (frame > SCRIPT_FREEZE_AT) { drawHud(); swiWaitForVBlank(); continue; }
+        }
+#endif
+        /* edge-detect our own mask: touch presses are injected here, so
+           libnds' keysDown() would never see them */
+        static u32 prevKeys;
+        u32 pressed = keys & ~prevKeys;
+        prevKeys = keys;
+        updateWorld();
+        updatePlayer();
+        updateItem();
+        if (throwReleaseNow) {
+            if (attackPending) resolveAttack();
+            else if (held) releaseCrate();
+        }
+        updateNpc();
+        updateVillager();
+        updateEnemy();
+        updateCoins();
+
+        if (pressed & KEY_B) doUse();
+        if (pressed & KEY_X) doAttack();
+        if (msgTimer) msgTimer--;
+
+        glMatrixMode(GL_MODELVIEW);
+        glLoadIdentity();
+        applyCamera();
+        glClearDepth(0x7FFF);
+        drawScene();
+
+        glFlush(0);
+        polyUsed = GFX_POLYGON_RAM_USAGE; vtxUsed = GFX_VERTEX_RAM_USAGE; if (polyUsed > polyMax && frame > 30) polyMax = polyUsed;   /* before the swap clears them */
+        drawHud();
+    }
+    return 0;
+}

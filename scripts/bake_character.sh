@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# Clips (NAME:file:clip:frames:loop|once[:t0:t1]) are baked back to back into one frame
+# array; the first (WALK) also drives stride measurement. t0/t1 trim a one-shot.
+#
+# THROW is the pack's right-handed overhand Throw, mirrored (+mirror) so the LEFT hand
+# (which carries the crate) throws, with hips/legs frozen (+lock) because it is played as
+# an upper-body OFFSET from THROWREF (its own first pose) on top of walk/idle/jump.
+# Trimmed to 0.30 s: the first 0.3 s is slow wind-up that only adds input lag.
+#
+# The canonical character bake for the field test. ALWAYS use this instead of
+# calling glb2ds.py by hand: forgetting --target-tris silently blows the DS
+# polygon budget (the body vanishes), and the drop flags define the look.
+#
+#   --drop-meshes Hood,Cape        no hood, no cape
+#   --drop-cells ...               atlas swatches are materials: 31 = yellow
+#                                  tunic/trousers, 26 = belt trim, 10 = tan collar
+#                                  (teal gloves/boots and all bone are kept)
+#   --bone-legs                    thigh/shin shafts (the legs are only trousers in the
+#                                  model; target is 1790 so the added shafts keep the total ~1900)
+#   --fine-cells 17 --fine/--coarse  bone swatch gets a finer decimation grid so
+#                                  thin ribs/leg bones survive; gloves/boots go chunkier
+set -euo pipefail
+cd /opt/data/nds-dev
+source scripts/env.sh >/dev/null 2>&1
+K=assets/kaykit/KayKit_Skeletons_1.1_FREE
+A=$K/Animations/gltf/Rig_Medium
+OUT=${1:-projects/fieldtest}
+python3 tools/glb2ds.py \
+  --char $K/characters/gltf/Skeleton_Rogue.glb \
+  --clip-spec "WALK:$A/Rig_Medium_MovementBasic.glb:Walking_A:18:loop" \
+  --clip-spec "IDLE:$A/Rig_Medium_General.glb:Idle_A:12:loop" \
+  --clip-spec "JUMPSTART:$A/Rig_Medium_MovementBasic.glb:Jump_Start:6:once:0.20:0.50" \
+  --clip-spec "JUMPAIR:$A/Rig_Medium_MovementBasic.glb:Jump_Idle:8:loop" \
+  --clip-spec "JUMPLAND:$A/Rig_Medium_MovementBasic.glb:Jump_Land:8:once" \
+  --clip-spec "THROWREF:$A/Rig_Medium_General.glb:Throw:1:once+mirror+lock" \
+  --clip-spec "THROW:$A/Rig_Medium_General.glb:Throw:26:once+mirror+lock:0.30:1.366" \
+  --target-tris 1790 --bone-legs \
+  --texture $K/texture/skeleton_texture.png \
+  --drop-meshes Hood,Cape \
+  --drop-cells "Body:31,26,10;LegLeft:31;LegRight:31" \
+  --fine-cells 17 --fine 0.45 --coarse 1.7 \
+  --out "$OUT"
+cd "$OUT/data"
+for f in skeleton_frames skeleton_idle skeleton_uvs skeleton_strips skeleton_colors skeleton_hand skeleton_mask; do
+  bin2s -a 4 $f.bin > $f.s && mv $f.bin /opt/data/nds-dev/projects/assets/baked/$f.bin
+done
+cd .. && rm -rf build fieldtest.elf fieldtest.nds && make 2>&1 | grep -E ' error|warning|built'

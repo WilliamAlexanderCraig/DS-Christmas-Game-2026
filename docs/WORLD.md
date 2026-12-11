@@ -50,3 +50,6 @@ coins add 2 each.
 ## Camera
 Boom distance `CAM_DIST` 4.7, height `CAM_HEIGHT` 2.05. It walks outward from the player,
 stops short of the first solid (retracts at once, eases back out at 0.06/frame).
+
+## Fighting
+`X` plays the throw swing (the same upper-body clip as the crate throw). The hit is decided on its release frame (`THROW_RELEASE_FRAME`, ~0.25 s in), using the positions then, so the damage lands when the arm swings through. The swing cannot be restarted while it plays.

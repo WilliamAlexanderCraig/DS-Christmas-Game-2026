@@ -1,0 +1,42 @@
+#ifndef SKELETON_H
+#define SKELETON_H
+
+#include <nds.h>
+#include "skeleton_data.h"
+
+/* the whole character is authored 2.36 units tall; scale it to game size */
+#define SKEL_SCALE  0.80f
+#define SKEL_STRIDE_WORLD (SKEL_STRIDE * SKEL_SCALE)   /* ground covered per cycle */
+
+/* One sampled position in a clip: blend baked frames a and b (global frame
+   indices) by lerp (0..4096), and contribute w (0..4096) of the final pose. */
+typedef struct { int a, b, lerp, w; } SkelPose;
+
+/* The final pose is a weighted sum of up to three clip samples (e.g. idle + walk
+   + jump). Weights must sum to 4096; skelClipPose just fills one entry. */
+typedef struct { SkelPose p[3]; int n; } SkelMix;
+
+void skelInit(void);
+
+/* Sample clip `clip` (SKEL_CLIP_*) at phase 0..1. Looping clips wrap (the last
+   frame blends into the first); one-shot clips clamp and hold their last frame. */
+void skelClipPose(SkelPose *out, int clip, float phase, int w);
+
+/* Remember the pose that was drawn last, and blend it back in with weight
+   skelSetFade() (4096 = all old pose, 0 = none). Use at the moment a clip is
+   switched discretely (jump start, landing) and let the weight decay to 0: the
+   pose then dissolves from where it was instead of snapping. */
+void skelFreeze(void);
+void skelSetFade(int w);
+
+/* Upper-body additive overlay (e.g. the throw): arms and torso follow `p` as an offset
+   from frame `refFrame`, scaled by w (0..4096, 0 or a NULL pose = off), over whatever
+   the legs are doing. See skeleton.c. */
+void skelSetOverlay(const SkelPose *p, int refFrame, int w);
+
+/* Build the pose and draw it (tint 256 = unchanged), then the hand attachment
+   matrix for the very same pose, so a carried object cannot lag the mesh. */
+void skelDrawMix(const SkelMix *m, int tr, int tg, int tb);
+void skelHandMix(const SkelMix *m, m4x3 *out);
+
+#endif
