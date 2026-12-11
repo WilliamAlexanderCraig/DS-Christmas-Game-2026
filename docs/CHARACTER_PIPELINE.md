@@ -319,3 +319,25 @@ reaches polygon RAM). That only works if every triangle winds counter-clockwise 
 and `stripify()` keeps winding (directed-edge map, forward-only extension, because hardware strips
 flip every second triangle and prepending a vertex would flip them all). Before this, culling
 punched holes in the head and torso. The bake asserts strips == oriented triangles.
+
+
+## The villager: a second rig, textured, with the player's idle retargeted onto it
+`tools/bake_npc.py` (run via `scripts/bake_npc.sh`) bakes a *different* character: Mixamo-style bone names,
+an A-pose, an armature scaled 0.01, 600 triangles, a face painted into a 2048^2 atlas. Differences from the player:
+
+* **Textured, not vertex-coloured.** A painted face cannot live in 686 vertex colours, so she uses a real DS
+  texture: 256x256 RGB555 (128 KB, VRAM bank A). The atlas is downscaled averaging ONLY texels the mesh uses
+  (a plain box filter drags the black background into island edges), then unused texels are filled from their
+  neighbours. Per-vertex shade (same light as the player) modulates it. `npc.c` binds her texture for her strips and
+  `glBindTexture(0, 0)` afterwards; the world and the player stay untextured.
+* **Idle from the player's rig (`Idle_A`), retargeted.** Torso, legs and head: the donor's WORLD rotation relative to
+  its own bind pose, applied on top of her bind rotation (both upright, +Z facing, so the axes agree). Arms: T-pose vs A-pose
+  means rotation deltas would fold the arm through the body, so each arm bone is *swung to point where the donor's arm points*
+  (swing only, no twist) and the hand follows the forearm. Hips: donor displacement scaled by the height ratio.
+  Verify the pose in the software preview (`--preview`) before touching the DS. `--arms additive` is the alternative.
+* **Same height as the player.** `NPC_SCALE = 1.750 / NPC_HEIGHT`: the player's idle is 1.750 game units tall
+  (measured from the baked frames), hers 1.730 in model units. Measure it; do not trust a constant.
+* **Facing.** Both rigs face +Z, so the same `glRotateYi(8192 - yaw)` as the player turns her to face `yaw`.
+* **Culling.** Back-face culled (600 -> ~300 polygons); checked against an unculled render from four sides.
+* Gotcha: `glb2ds.m_inv` assumes a rigid matrix. With a scaled armature it returns nonsense joint positions. Use
+  the node-chain world matrices (and test the rig by skinning the rest pose and comparing with the raw vertices).

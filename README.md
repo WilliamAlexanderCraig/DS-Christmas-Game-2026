@@ -32,7 +32,7 @@ push updates the site in about a minute.
 
 | ROM | what it is |
 |---|---|
-| `fieldtest.nds` | **playable vertical slice** (source in `fieldtest/`) — skeleton with walk/idle/jump/throw animation, double jump, carry a crate in the hand and throw it, fight with the same swing (X), coins from the enemy, an openable door, a moving platform, two NPCs to talk to |
+| `fieldtest.nds` | **playable vertical slice** (source in `fieldtest/`) — skeleton with walk/idle/jump/throw animation, double jump, carry a crate in the hand and throw it, fight with the same swing (X), coins from the enemy, an openable door, a moving platform, two NPCs to talk to (the villager is a textured, rigged girl model) |
 | `christmas.nds` | the original two-screen prototype (title / play / ending) |
 | `platformer_chase.nds` | 3D platformer, chase camera |
 | `platformer_side.nds` | 3D platformer, sliding side camera |
@@ -102,7 +102,9 @@ fieldtest/            the game (libnds, C): source/main.c, source/skeleton.c, ba
 assets/baked/         the character after tools/glb2ds.py: per-frame vertices, colours, hand matrices, upper-body mask
 assets/kaykit/        the CC0 KayKit Skeletons files the bake reads (see its License.txt)
 tools/glb2ds.py       glTF -> DS converter (decimation, clip baking, mirror/lock, hand attachment)
+tools/bake_npc.py     bakes the textured villager (a different rig) with the player's idle retargeted onto it
 tools/anim_sim.py     host-side mirror of the animation blend maths
+scripts/bake_npc.sh         the villager bake (needs Pillow; the source .glb is deliberately not in this repo)
 scripts/bake_character.sh   the canonical bake; run this instead of calling glb2ds.py by hand
 ```
 

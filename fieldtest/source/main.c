@@ -22,6 +22,7 @@
 #include <nds.h>
 #include <stdio.h>
 #include "skeleton.h"
+#include "npc.h"
 
 /* ---- tuning ------------------------------------------------------------------*/
 #define GRAVITY      0.0075f
@@ -108,7 +109,7 @@ static Box boxes[BX_COUNT] = {
     [BX_B4]       = { 12.0f,  1.8f, 1.0f, 1.0f, 1.80f, 0.45f, 168, 142, 108, 0 },
     [BX_GOAL]     = { 13.7f,  1.8f, 1.6f, 2.4f, 1.80f, 1.80f, 150, 116, 172, 0 },
 
-    [BX_VILLAGER] = {  4.2f, -1.8f, 0.5f, 0.5f, 1.1f, 1.1f, 0, 0, 0, BF_HIDDEN },
+    [BX_VILLAGER] = {  4.2f, -1.8f, 0.5f, 0.5f, 1.75f, 1.75f, 0, 0, 0, BF_HIDDEN },
     [BX_SHRINE]   = { -1.6f, -1.0f, 0.62f, 0.62f, 1.3f, 1.3f, 0, 0, 0, BF_HIDDEN },
 };
 #define NBOX BX_COUNT
@@ -984,24 +985,14 @@ static void drawWorldBoxes(void) {
     }
 }
 
-/* the villager: eight blocks, a hat and a dark visor where the face would be. Drawn in a
-   local frame (x right, y up, +z forward) and turned by vnyaw, like the skeleton. */
+/* the villager: the girl model (npc.c), the same height as the player. She is drawn like the
+   player: local +Z is her front, and glRotateYi(8192 - yaw) turns it to face `yaw`. */
 static void drawVillager(void) {
-    int ph = (frame >> 2) & 15;
-    float bob = (ph < 8 ? ph : 15 - ph) * 0.003f;            /* idle breathing */
     glPushMatrix();
-    glTranslatef(vnx, bob, vnz);
+    glTranslatef(vnx, 0.0f, vnz);
     glRotateYi((8192 - vnyaw) & 32767);
-    Box legs  = {  0.00f, 0.00f, 0.30f, 0.16f, 0.34f, 0.34f,  70,  70, 110, 0 };
-    Box body  = {  0.00f, 0.00f, 0.40f, 0.24f, 0.82f, 0.48f, 214, 120,  60, 0 };
-    Box armL  = { -0.27f, 0.00f, 0.10f, 0.14f, 0.80f, 0.44f, 190, 104,  52, 0 };
-    Box armR  = {  0.27f, 0.00f, 0.10f, 0.14f, 0.80f, 0.44f, 190, 104,  52, 0 };
-    Box head  = {  0.00f, 0.00f, 0.30f, 0.28f, 1.14f, 0.32f, 232, 192, 152, 0 };
-    Box visor = {  0.00f, 0.15f, 0.22f, 0.02f, 1.05f, 0.07f,  50,  40,  44, 0 };
-    Box brim  = {  0.00f, 0.00f, 0.42f, 0.40f, 1.22f, 0.07f, 120,  80,  48, 0 };
-    Box hat   = {  0.00f, 0.00f, 0.24f, 0.24f, 1.40f, 0.18f, 140,  92,  52, 0 };
-    drawBox(&legs); drawBox(&body); drawBox(&armL); drawBox(&armR);
-    drawBox(&head); drawBox(&visor); drawBox(&brim); drawBox(&hat);
+    glScalef(NPC_SCALE, NPC_SCALE, NPC_SCALE);
+    npcDraw(frame);
     glPopMatrix(1);
 }
 
@@ -1223,6 +1214,7 @@ int main(void) {
 
     glInit();
     skelInit();
+    npcInit();
     glEnable(GL_ANTIALIAS);
     glClearColor(20, 24, 40, 31);
     glClearPolyID(63);
