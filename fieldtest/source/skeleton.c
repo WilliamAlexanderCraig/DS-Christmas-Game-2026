@@ -192,7 +192,10 @@ void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
     const u16 *p = STRIPS;
     int stripIdx = 0;
 
-    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(0));
+#ifndef SKEL_CULL
+#define SKEL_CULL POLY_CULL_BACK   /* the bake orients every triangle outward and strips keep that winding */
+#endif
+    glPolyFmt(POLY_ALPHA(31) | SKEL_CULL | POLY_ID(0));
 
     for (int mi = 0; mi < SKEL_MESH_COUNT; mi++) {
         while (stripIdx < skelMeshes[mi].firstStrip) {      /* strips are mesh-ordered */

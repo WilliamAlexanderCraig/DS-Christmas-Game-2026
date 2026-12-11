@@ -310,3 +310,12 @@ skeleton module exposes counts. Two real bugs found this way:
   or vertex-format bug for a long time;
 * `bin2s`/linkage was fine, index and UV blobs were fine — the give-away was
   `emit 15438` in the HUD while nothing appeared on screen.
+
+
+## Winding and back-face culling
+The skeleton is drawn with `POLY_CULL_BACK`, which halves its polygon count (a culled polygon never
+reaches polygon RAM). That only works if every triangle winds counter-clockwise from outside:
+`glb2ds.py` `orient_tris()` flips each triangle whose geometric normal opposes its vertex normals,
+and `stripify()` keeps winding (directed-edge map, forward-only extension, because hardware strips
+flip every second triangle and prepending a vertex would flip them all). Before this, culling
+punched holes in the head and torso. The bake asserts strips == oriented triangles.

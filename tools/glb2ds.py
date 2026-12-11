@@ -168,54 +168,67 @@ def decimate_mesh(pos, uv, nrm, joints, weights, tris, cell, scale=None):
     return new_pos, new_uv, new_nrm, new_j, new_w, new_tris
 
 
+def orient_tris(positions, normals, tris):
+    """Make every triangle wind counter-clockwise as seen from outside, judged against the
+    vertex normals (which are outward). Source meshes are not always consistent, and vertex
+    clustering can invert a triangle, but back-face culling only works if winding is right.
+    Returns (tris, flipped_count)."""
+    out, flipped = [], 0
+    for (a, b, c) in tris:
+        p0, p1, p2 = positions[a], positions[b], positions[c]
+        e1 = (p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2])
+        e2 = (p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2])
+        n = (e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0])
+        vn = [sum(normals[v][i] for v in (a, b, c)) for i in range(3)]
+        d = n[0] * vn[0] + n[1] * vn[1] + n[2] * vn[2]
+        if d < 0:
+            out.append((a, c, b)); flipped += 1
+        else:
+            out.append((a, b, c))
+    return out, flipped
+
+
+def strip_tris(strip):
+    """The triangles the hardware draws for a strip, in drawing (front-facing) order:
+    it alternates winding, so odd triangles swap their first two vertices."""
+    out = []
+    for t in range(len(strip) - 2):
+        a, b, c = strip[t], strip[t + 1], strip[t + 2]
+        out.append((a, b, c) if t % 2 == 0 else (b, a, c))
+    return out
+
+
 def stripify(tris):
-    """Greedy triangle strips. The DS has no index buffer and a per-frame
-    vertex cap (~6k), so submitting 3 vertices per triangle overruns it;
-    a strip emits one vertex per triangle after the first two."""
+    """Greedy triangle strips that PRESERVE winding. The DS has no index buffer and a
+    per-frame vertex cap (~6k), so submitting 3 vertices per triangle overruns it; a strip
+    emits one vertex per triangle after the first two. Hardware flips the winding of every
+    second strip triangle, so a neighbour may only join if it is wound the way that slot
+    needs (found through a directed-edge map); otherwise it starts a new strip. The old
+    version joined any neighbour sharing an edge, which silently reversed some faces and
+    made back-face culling punch holes. Extension is forward-only: prepending a vertex
+    would flip the parity of every triangle already in the strip."""
     from collections import defaultdict
-    edge_map = defaultdict(list)
+    dmap = defaultdict(list)                  # (p, q) -> [(tri, w)] for tris wound p, q, w
     for i, (a, b, c) in enumerate(tris):
-        for u, v, w in ((a, b, c), (b, c, a), (c, a, b)):
-            edge_map[(u, v) if u < v else (v, u)].append((i, w))
+        for p, q, w in ((a, b, c), (b, c, a), (c, a, b)):
+            dmap[(p, q)].append((i, w))
 
     used = [False] * len(tris)
     strips = []
-
-    def next_tri(u, v):
-        for ti, w in edge_map[(u, v) if u < v else (v, u)]:
-            if not used[ti]:
-                return ti, w
-        return None
-
     for seed in range(len(tris)):
         if used[seed]:
             continue
         a, b, c = tris[seed]
         used[seed] = True
         strip = [a, b, c]
-
-        # extend forwards
-        e0, e1 = b, c
         while True:
-            nxt = next_tri(e0, e1)
+            n = len(strip)
+            p, q = (strip[n - 2], strip[n - 1]) if (n - 2) % 2 == 0 else (strip[n - 1], strip[n - 2])
+            nxt = next(((ti, w) for ti, w in dmap[(p, q)] if not used[ti]), None)
             if not nxt:
                 break
-            ti, w = nxt
-            used[ti] = True
-            strip.append(w)
-            e0, e1 = e1, w
-
-        # extend backwards
-        e0, e1 = strip[1], strip[0]
-        while True:
-            nxt = next_tri(e0, e1)
-            if not nxt:
-                break
-            ti, w = nxt
-            used[ti] = True
-            strip.insert(0, w)
-            e0, e1 = w, strip[1]
-
+            used[nxt[0]] = True
+            strip.append(nxt[1])
         strips.append(strip)
     return strips
 
@@ -741,6 +754,19 @@ def main():
 
     # --- stripify per mesh ---------------------------------------------------
     strip_buf, mesh_table = [], []
+    flipped_total = 0
+    oriented = []
+    for name, tris, external, glow in mesh["mesh_tris"]:
+        tris, nf = orient_tris(mesh["positions"], mesh["normals"], tris)
+        flipped_total += nf
+        oriented.append((name, tris, external, glow))
+        # self-check: the strips must reproduce exactly the oriented triangles, same winding
+        canon = lambda t: min(t, t[1:] + t[:1], t[2:] + t[:2])      # a triangle, whichever vertex it starts at
+        want = sorted(canon(t) for t in tris)
+        got = sorted(canon(t) for st in stripify(tris) for t in strip_tris(st))
+        assert want == got, f"stripify changed the winding or lost triangles in mesh {name}"
+    mesh["mesh_tris"] = oriented
+    print(f"oriented triangles to outward winding: {flipped_total} flipped")
     for name, tris, external, glow in mesh["mesh_tris"]:
         strips = stripify(tris)
         first = len(mesh_table)

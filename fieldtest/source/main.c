@@ -946,10 +946,32 @@ static void drawShrine(void) {
    the geometry stage (they then never reach polygon RAM: 3 faces per box, not 6), and
    boxes far from the camera are not submitted at all. */
 #define DRAW_RANGE 17.0f
+
+/* View-frustum cull, horizontal planes only (the camera barely pitches). The camera looks
+   along (viewFx, viewFz) from (viewEyeX, viewEyeZ); the 60 deg vertical FOV at 4:3 gives a
+   horizontal half-angle of ~37.6 deg (tan 0.77), widened to 0.80 for safety. Anything whose
+   bounding circle (radius r) is wholly behind the eye or outside either side plane is not
+   submitted. The GPU would clip it anyway, but only after it had spent time transforming and
+   clipping every vertex; skipping it here costs two multiplies. */
+#define VIEW_TAN 0.80f
+static float viewEyeX, viewEyeZ, viewFx, viewFz;
+static int inView(float x, float z, float r) {
+#if defined(SCRIPT_EYE_X) || defined(NO_FRUSTUM)
+    (void)x; (void)z; (void)r; return 1;
+#else
+    float dx = x - viewEyeX, dz = z - viewEyeZ;
+    float along = dx * viewFx + dz * viewFz;
+    float lat   = dz * viewFx - dx * viewFz;
+    if (lat < 0.0f) lat = -lat;
+    return along > -r && lat < along * VIEW_TAN + r * 1.3f;
+#endif
+}
+
 static void drawWorldBoxes(void) {
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(0));
     float cfx = (float)cosLerp(camYawI) / 4096.0f, cfz = (float)sinLerp(camYawI) / 4096.0f;
     float eyeX = camX - cfx * camDist, eyeZ = camZ - cfz * camDist;
+    viewEyeX = eyeX; viewEyeZ = eyeZ; viewFx = cfx; viewFz = cfz;
     for (int i = 0; i < NBOX; i++) {
         const Box *b = &boxes[i];
         if (b->flags & BF_HIDDEN) continue;
@@ -957,10 +979,7 @@ static void drawWorldBoxes(void) {
         float dx = b->cx - camX, dz = b->cz - camZ;
         float reach = DRAW_RANGE + (b->w > b->d ? b->w : b->d) * 0.5f;
         if (dx * dx + dz * dz > reach * reach) continue;
-        /* behind the camera: the whole box lies on the far side of the eye plane. The
-           eye plane is shifted back by the box's half-diagonal, so nothing visible is lost */
-        float half = (b->w + b->d) * 0.71f * 0.5f + 0.2f;
-        if ((b->cx - eyeX) * cfx + (b->cz - eyeZ) * cfz < -half) continue;
+        if (!inView(b->cx, b->cz, (b->w + b->d) * 0.71f * 0.5f + 0.2f)) continue;
         drawBox(b);
     }
 }
@@ -992,7 +1011,7 @@ static void drawCoins(void) {
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_NONE | POLY_ID(0));
     for (int i = 0; i < MAX_COINS; i++) {
         const Coin *c = &coins[i];
-        if (!c->on) continue;
+        if (!c->on || !inView(c->x, c->z, 0.3f)) continue;
         float bob = c->rest ? (float)sinLerp((frame * 420 + i * 5000) & 32767) / 4096.0f * 0.035f : 0.0f;
         glPushMatrix();
         glTranslatef(c->x, c->y + bob, c->z);
@@ -1020,11 +1039,11 @@ static void drawCoins(void) {
 static void drawScene(void) {
     drawWorldBoxes();
 
-    drawItem();
-    drawShrine();
-    drawVillager();
+    if (inView(ix, iz, 0.4f)) drawItem();
+    if (inView(nx, nz, 0.6f)) drawShrine();
+    if (inView(vnx, vnz, 0.6f)) drawVillager();
 
-    drawEnemy();
+    if (inView(ex, ez, 0.6f)) drawEnemy();
     drawCoins();
 
     drawCharacter(px, py, pz, yawI, &curMix, 256, 256, 256);

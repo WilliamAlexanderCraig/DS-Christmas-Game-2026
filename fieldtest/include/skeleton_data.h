@@ -45,15 +45,15 @@ typedef struct {
 } SkelMeshInfo;
 
 static const SkelMeshInfo skelMeshes[SKEL_MESH_COUNT] = {
-    {"Skeleton_Rogue_ArmLeft", 0, 86, 0, 0},
-    {"Skeleton_Rogue_ArmRight", 1, 81, 0, 0},
-    {"Skeleton_Rogue_Body", 2, 91, 0, 0},
+    {"Skeleton_Rogue_ArmLeft", 0, 128, 0, 0},
+    {"Skeleton_Rogue_ArmRight", 1, 132, 0, 0},
+    {"Skeleton_Rogue_Body", 2, 123, 0, 0},
     {"Skeleton_Rogue_Eyes", 3, 4, 0, 1},
-    {"Skeleton_Rogue_Head", 4, 94, 0, 0},
-    {"Skeleton_Rogue_Jaw", 5, 29, 0, 0},
-    {"Skeleton_Rogue_LegLeft", 6, 44, 0, 0},
-    {"Skeleton_Rogue_LegRight", 7, 41, 0, 0},
-    {"Skeleton_Rogue_LegBones", 8, 7, 0, 0},
+    {"Skeleton_Rogue_Head", 4, 131, 0, 0},
+    {"Skeleton_Rogue_Jaw", 5, 54, 0, 0},
+    {"Skeleton_Rogue_LegLeft", 6, 65, 0, 0},
+    {"Skeleton_Rogue_LegRight", 7, 63, 0, 0},
+    {"Skeleton_Rogue_LegBones", 8, 50, 0, 0},
 };
 
 /* v16 fixed point: 1.0 == 4096 */
