@@ -29,8 +29,15 @@ which the player box overlaps any solid. Results: 0 in 49,200 frames; the old be
 (`SCRIPT_MUTANT`) logged 84 in 44,400, so the test can fail.
 
 ## Interactables
-* **Door**: `B` within `DOOR_REACH` of its west face; it sinks 0.05/frame into the floor and
-  stops colliding. Fence pieces and a lintel are separate boxes.
+* **Door**: a leaf hinged on the south edge of the gap in the fence (`DOOR_HZ`), turned by `doorAng`
+  (libnds units, 0 = closed, +-8192 = open). `B` from either side opens it AWAY from you (`doorSign`),
+  `B` again closes it; the swing takes 36 frames, eased at both ends. It is the one solid that is not an
+  axis-aligned box (`BF_DOOR`): the player (a circle) is tested against the rotated rectangle in
+  `overlapsDoor()`, and `boxes[BX_DOOR]` holds its bounding box (`doorAabb()`) for the camera boom,
+  crates and coins. If the swing would sweep into the player it STALLS where it is (checked: held at 41%
+  with the player in its path, player height unchanged) rather than pushing or lifting them.
+  Fence pieces and a lintel are separate boxes. Drawn in a rotated frame (`drawDoor()`): leaf, two panels,
+  two iron straps on the hinge side, a knob.
 * **Moving platform** (`BX_PLAT`): sine path (~3.6 s round trip, flattened at the ends);
   riders (`standBox`) are carried by its x delta; a crate resting on it rides too; anything
   it sweeps into is pushed.
@@ -64,3 +71,16 @@ stops short of the first solid (retracts at once, eases back out at 0.06/frame).
 
 ## Fighting
 `X` plays the throw swing (the same upper-body clip as the crate throw). The hit is decided on its release frame (`THROW_RELEASE_FRAME`, ~0.25 s in), using the positions then, so the damage lands when the arm swings through. The swing cannot be restarted while it plays.
+
+## Animated water (the pool)
+The gap between the two yard slabs is a pool (`WATER_*`) with the moving platform floating on it. The
+texture is a flipbook: `water.c` generates 8 frames of 64x64 once at start-up (three travelling sine waves
+per pixel; spatial frequencies are whole cycles per tile and temporal ones whole cycles per 8 frames, so it
+tiles in space and loops with no seam; bright lines where two waves cancel read as caustics), uploads each
+as its own texture, and drawing just binds the next one every 6 game frames (plus a slow UV drift). Nothing
+is uploaded per frame; one polygon. The girl's texture fills VRAM bank A, so the frames live in bank B
+(`vramSetBankB(VRAM_B_TEXTURE)` before `glInit()`; `waterOk()` reports whether they all fitted). Falling in
+respawns you at once ("splash!") instead of falling for seconds under the surface. Checked by diffing water
+pixels between frames 6 game-frames apart: ~50% differ.
+To animate something else the same way: generate or bake N frames, one `glTexImage2D` each with
+`GL_TEXTURE_WRAP_S|T` if it tiles, and bind `tex[(tick / ticksPerFrame) % N]` before drawing.

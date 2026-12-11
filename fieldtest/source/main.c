@@ -23,6 +23,7 @@
 #include <stdio.h>
 #include "skeleton.h"
 #include "npc.h"
+#include "water.h"
 
 /* ---- tuning ------------------------------------------------------------------*/
 #define GRAVITY      0.0075f
@@ -60,6 +61,7 @@ typedef struct {
     u8 flags;
 } Box;
 #define BF_HIDDEN 1          /* collides but is not drawn (an invisible collider) */
+#define BF_DOOR   2          /* the hinged door: NOT axis-aligned, see overlapsDoor() */
 
 enum {
     BX_GROUND, BX_STEP1, BX_STEP2, BX_STEP3, BX_LEDGE, BX_WALL, BX_LOWCRATE,
@@ -71,8 +73,21 @@ enum {
 };
 
 #define DOOR_X       5.0f
-#define DOOR_CLOSED_TOP 2.1f
-#define DOOR_OPEN_TOP  (-0.05f)
+#define DOOR_LEN     1.56f      /* the door leaf is hinged at one end of the gap in the fence */
+#define DOOR_THICK   0.30f
+#define DOOR_H       2.1f
+#define DOOR_HZ     (-0.78f)    /* the hinge: on the south edge of the gap */
+#define DOOR_FRAMES  36         /* a swing takes 0.6 s */
+static int   doorState;         /* 0 closed, 1 opening, 2 open, 3 closing */
+static float doorT;             /* 0 closed .. 1 open */
+static int   doorAng;           /* leaf angle in libnds units: 0 = closed (along +z), +-8192 = open (along +-x) */
+static int   doorSign = 1;      /* which way it opens: +1 toward +x (the yard), -1 toward -x (the arena) */
+static int   doorEverOpened;
+#define WATER_X0     8.0f       /* the pool fills the gap between the two yard slabs */
+#define WATER_X1    11.0f
+#define WATER_Z0    (-3.5f)
+#define WATER_Z1     3.5f
+#define WATER_Y     (-0.12f)    /* just above the platform's underside (-0.3): it floats */
 #define PLAT_X0      9.5f          /* the platform's path: centre +- 0.6 along x */
 #define PLAT_SWING   0.6f
 
@@ -95,7 +110,7 @@ static Box boxes[BX_COUNT] = {
     [BX_FWALL_A]  = {  DOOR_X, -2.65f, 0.4f, 3.7f, 2.2f, 2.2f, 124, 116, 108, 0 },
     [BX_FWALL_B]  = {  DOOR_X,  2.65f, 0.4f, 3.7f, 2.2f, 2.2f, 124, 116, 108, 0 },
     [BX_LINTEL]   = {  DOOR_X,  0.0f,  0.4f, 1.6f, 2.6f, 0.5f, 108, 102,  98, 0 },
-    [BX_DOOR]     = {  DOOR_X,  0.0f,  0.3f, 1.56f, DOOR_CLOSED_TOP, DOOR_CLOSED_TOP, 156, 100, 58, 0 },
+    [BX_DOOR]     = {  DOOR_X,  0.0f,  0.3f, 1.56f, DOOR_H, DOOR_H, 156, 100, 58, BF_DOOR },   /* = the leaf's bounding box, kept up to date by doorAabb() */
 
     /* the yard: ground, a pit, a moving platform that bridges it, ground again */
     [BX_YARD_A]   = {  6.75f, 0.0f, 2.5f, 7.0f, 0.0f, 0.5f,  92, 118,  90, 0 },
@@ -135,7 +150,41 @@ static float groundAt(float x, float z, float feetY) {
    ground. (The old rule only blocked boxes taller than "feet + step" sideways and only
    landed on a box if the feet had been above it the frame before, so near the top of a
    jump you could slide sideways into a ledge and then fall through its inside.) */
+/* The door leaf is the one solid that is not axis-aligned: a rectangle DOOR_LEN long and
+   DOOR_THICK thick, hinged at (DOOR_X, DOOR_HZ) and turned by doorAng (its length runs along
+   (sin a, cos a), its normal is (cos a, -sin a)). The player is tested as a circle against it.
+   boxes[BX_DOOR] holds its bounding box for everything that only needs a rough shape (the
+   camera boom, a crate or coin resting on it, the landing height). */
+static int overlapsDoor(float x, float y, float z) {
+    if (y + PLAYER_H <= EPS || y >= DOOR_H - EPS) return 0;
+    float s = (float)sinLerp(doorAng & 32767) / 4096.0f, c = (float)cosLerp(doorAng & 32767) / 4096.0f;
+    float qx = x - DOOR_X, qz = z - DOOR_HZ;
+    float u = qx * s + qz * c;                 /* distance along the leaf from the hinge */
+    float v = qx * c - qz * s;                 /* distance across it */
+    float cu = u < 0.0f ? 0.0f : (u > DOOR_LEN ? DOOR_LEN : u);
+    float hv = DOOR_THICK * 0.5f;
+    float cv = v < -hv ? -hv : (v > hv ? hv : v);
+    float du = u - cu, dv = v - cv;
+    return du * du + dv * dv < PLAYER_R * PLAYER_R;
+}
+
+static void doorAabb(void) {
+    float s = (float)sinLerp(doorAng & 32767) / 4096.0f, c = (float)cosLerp(doorAng & 32767) / 4096.0f;
+    float hv = DOOR_THICK * 0.5f, x0 = 1e9f, x1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
+    for (int i = 0; i < 4; i++) {
+        float u = (i & 1) ? DOOR_LEN : 0.0f, v = (i & 2) ? hv : -hv;
+        float x = DOOR_X + u * s + v * c, z = DOOR_HZ + u * c - v * s;
+        if (x < x0) x0 = x;
+        if (x > x1) x1 = x;
+        if (z < z0) z0 = z;
+        if (z > z1) z1 = z;
+    }
+    boxes[BX_DOOR].cx = (x0 + x1) * 0.5f; boxes[BX_DOOR].w = x1 - x0;
+    boxes[BX_DOOR].cz = (z0 + z1) * 0.5f; boxes[BX_DOOR].d = z1 - z0;
+}
+
 static int overlapsBox(const Box *b, float x, float y, float z) {
+    if (b->flags & BF_DOOR) return overlapsDoor(x, y, z);
     return x + PLAYER_R > b->cx - b->w * 0.5f && x - PLAYER_R < b->cx + b->w * 0.5f &&
            z + PLAYER_R > b->cz - b->d * 0.5f && z - PLAYER_R < b->cz + b->d * 0.5f &&
            y + PLAYER_H > b->topY - b->h + EPS && y < b->topY - EPS;
@@ -165,7 +214,6 @@ static float hitsBottom(float x, float y, float z) {
 static float px, py, pz, vy;
 static int yawI, grounded, hp = MAX_HP, invuln;
 static int standBox = -1;       /* the box we stood on at the end of last frame (-1: none) */
-static int doorState;           /* 0 closed, 1 opening, 2 open */
 static int faceTarget;          /* where the character is turning to; persists so a turn finishes */
 #ifdef SCRIPT_FUZZ
 static long fuzzFrames, fuzzBad;     /* collision fuzz results, shown on the HUD */
@@ -435,9 +483,22 @@ static void pushPlayer(float dx, float dz) { moveAxis(dx, 0.0f); moveAxis(0.0f, 
 /* the door and the moving platform. Riders are carried by the amount the platform
    moved; anything it moves into is pushed along instead of ending up inside it. */
 static void updateWorld(void) {
-    if (doorState == 1) {
-        boxes[BX_DOOR].topY -= 0.05f;
-        if (boxes[BX_DOOR].topY <= DOOR_OPEN_TOP) { boxes[BX_DOOR].topY = DOOR_OPEN_TOP; doorState = 2; }
+    if (doorState == 1 || doorState == 3) {
+        /* swing, eased at both ends. If the leaf would sweep into the player it simply stalls
+           where it is (like a door with someone in the way) instead of pushing or lifting them */
+        float nt = doorT + (doorState == 1 ? 1.0f : -1.0f) / (float)DOOR_FRAMES;
+        if (nt > 1.0f) nt = 1.0f;
+        if (nt < 0.0f) nt = 0.0f;
+        int oldAng = doorAng;
+        doorAng = doorSign * (int)(8192.0f * nt * nt * (3.0f - 2.0f * nt));
+        if (overlapsDoor(px, py, pz)) {
+            doorAng = oldAng;
+        } else {
+            doorT = nt;
+            if (nt >= 1.0f) doorState = 2;
+            if (nt <= 0.0f) { doorState = 0; doorAng = 0; }
+        }
+        doorAabb();
     }
 
     float oldX = boxes[BX_PLAT].cx;
@@ -530,6 +591,12 @@ static void updatePlayer(void) {
         }
     }
     grounded = landedNow;
+
+    /* into the pool: nothing to land on, so don't make you fall for seconds under the surface */
+    if (py < WATER_Y - 0.9f && px > WATER_X0 && px < WATER_X1 && pz > WATER_Z0 && pz < WATER_Z1) {
+        respawn();
+        say("splash! back to the start", 90);
+    }
 
     /* fell in a hole or off the edge */
     if (py < FALL_LIMIT) {
@@ -667,7 +734,7 @@ static const char *villagerLine(int n) {
     static const char *c[] = { "Ride the orange platform.", "Then climb the blocks." };
     static const char *d[] = { "You made it up there!", "Quite the view, isn't it?" };
     if (goalReached)                       return d[n % 2];
-    if (doorState != 0)                    return c[n % 2];
+    if (doorEverOpened)                    return c[n % 2];
     if (everKilled || coinCount > 0)       return b[n % 2];
     return a[n % 3];
 }
@@ -782,8 +849,11 @@ static int interactTarget(void) {
     int tgt = IT_NONE;
     d = dist2(px, pz, ix, iz);
     if (d < INTERACT_R * INTERACT_R && d < best) { best = d; tgt = IT_CRATE; }
-    d = dist2(px, pz, DOOR_X - 0.4f, 0.0f);
-    if (doorState == 0 && d < DOOR_REACH * DOOR_REACH && d < best) { best = d; tgt = IT_DOOR; }
+    if (doorState == 0 || doorState == 2) {          /* idle, so it can be used from either side */
+        float d1 = dist2(px, pz, DOOR_X - 0.55f, 0.0f), d2 = dist2(px, pz, DOOR_X + 0.55f, 0.0f);
+        d = d1 < d2 ? d1 : d2;
+        if (d < DOOR_REACH * DOOR_REACH && d < best) { best = d; tgt = IT_DOOR; }
+    }
     d = dist2(px, pz, vnx, vnz);
     if (d < VILLAGER_REACH * VILLAGER_REACH && d < best) { best = d; tgt = IT_VILLAGER; }
     d = dist2(px, pz, nx, nz);
@@ -802,8 +872,14 @@ static void doUse(void) {
         say("picked up - B to throw", 80);
         break;
     case IT_DOOR:
-        doorState = 1;
-        say("the door grinds open", 90);
+        if (doorState == 0) {
+            doorSign = (px < DOOR_X) ? 1 : -1;       /* it swings away from you */
+            doorState = 1; doorEverOpened = 1;
+            say("the door swings open", 90);
+        } else {
+            doorState = 3;
+            say("the door swings shut", 90);
+        }
         break;
     case IT_VILLAGER:
         talkText = villagerLine(talkLine++);
@@ -948,6 +1024,24 @@ static void drawShrine(void) {
    boxes far from the camera are not submitted at all. */
 #define DRAW_RANGE 17.0f
 
+/* The door: a leaf turned about the hinge, so it is drawn in its own rotated frame (local
+   +z along the leaf, as for the characters), with two sunken panels, iron straps on the hinge
+   side and a knob on each face. */
+static void drawDoor(void) {
+    glPushMatrix();
+    glTranslatef(DOOR_X, 0.0f, DOOR_HZ);
+    glRotateYi(doorAng & 32767);
+    const float L = DOOR_LEN, T = DOOR_THICK;
+    Box leaf  = { 0.0f, L * 0.5f,  T,         L,         DOOR_H, DOOR_H, 156, 100,  58, 0 };
+    Box panA  = { 0.0f, L * 0.5f,  T + 0.05f, L * 0.68f, 1.95f,  0.78f,  124,  78,  42, 0 };
+    Box panB  = { 0.0f, L * 0.5f,  T + 0.05f, L * 0.68f, 1.02f,  0.78f,  124,  78,  42, 0 };
+    Box strap1 = { 0.0f, 0.26f,    T + 0.07f, 0.52f,     0.46f,  0.12f,   60,  60,  66, 0 };
+    Box strap2 = { 0.0f, 0.26f,    T + 0.07f, 0.52f,     1.80f,  0.12f,   60,  60,  66, 0 };
+    Box knob  = { 0.0f, L - 0.20f, T + 0.20f, 0.12f,     1.06f,  0.12f,  224, 184,  70, 0 };
+    drawBox(&leaf); drawBox(&panA); drawBox(&panB); drawBox(&strap1); drawBox(&strap2); drawBox(&knob);
+    glPopMatrix(1);
+}
+
 /* View-frustum cull, horizontal planes only (the camera barely pitches). The camera looks
    along (viewFx, viewFz) from (viewEyeX, viewEyeZ); the 60 deg vertical FOV at 4:3 gives a
    horizontal half-angle of ~37.6 deg (tan 0.77), widened to 0.80 for safety. Anything whose
@@ -976,13 +1070,14 @@ static void drawWorldBoxes(void) {
     for (int i = 0; i < NBOX; i++) {
         const Box *b = &boxes[i];
         if (b->flags & BF_HIDDEN) continue;
-        if (i == BX_DOOR && doorState == 2) continue;            /* sunk into the floor: nothing to see */
+        if (b->flags & BF_DOOR) continue;                        /* drawn by drawDoor(): it turns */
         float dx = b->cx - camX, dz = b->cz - camZ;
         float reach = DRAW_RANGE + (b->w > b->d ? b->w : b->d) * 0.5f;
         if (dx * dx + dz * dz > reach * reach) continue;
         if (!inView(b->cx, b->cz, (b->w + b->d) * 0.71f * 0.5f + 0.2f)) continue;
         drawBox(b);
     }
+    if (inView(DOOR_X, 0.0f, 1.6f)) drawDoor();
 }
 
 /* the villager: the girl model (npc.c), the same height as the player. She is drawn like the
@@ -1029,6 +1124,8 @@ static void drawCoins(void) {
 
 static void drawScene(void) {
     drawWorldBoxes();
+    if (inView((WATER_X0 + WATER_X1) * 0.5f, 0.0f, 3.9f))
+        waterDraw(WATER_X0, WATER_X1, WATER_Z0, WATER_Z1, WATER_Y, frame);
 
     if (inView(ix, iz, 0.4f)) drawItem();
     if (inView(nx, nz, 0.6f)) drawShrine();
@@ -1059,7 +1156,7 @@ static void applyCamera(void) {
             int blocked = 0;
             for (int i = 0; i < NBOX && !blocked; i++) {
                 const Box *b = &boxes[i];
-                if ((b->flags & BF_HIDDEN) || (i == BX_DOOR && doorState == 2)) continue;
+                if (b->flags & BF_HIDDEN) continue;
                 if (inside((Box *)b, sx, sz, 0.25f) && sy > b->topY - b->h - 0.25f && sy < b->topY + 0.25f) blocked = 1;
             }
             if (blocked) { hitLen = CAM_DIST * (float)(k - 1) / 14.0f; break; }
@@ -1119,7 +1216,7 @@ static void drawHud(void) {
         iprintf("\x1b[17;1H> carrying (B throws)   ");
     else switch (interactTarget()) {
     case IT_CRATE:    iprintf("\x1b[17;1H> B: pick up");   break;
-    case IT_DOOR:     iprintf("\x1b[17;1H> B: open the door"); break;
+    case IT_DOOR:     iprintf(doorState == 0 ? "\x1b[17;1H> B: open the door " : "\x1b[17;1H> B: close the door"); break;
     case IT_VILLAGER:
     case IT_SHRINE:   iprintf("\x1b[17;1H> B: talk");      break;
     default:
@@ -1134,6 +1231,10 @@ static void drawHud(void) {
             (int)py, abs((int)(py * 10) % 10),
             (yawI * 360) / 32768, (camYawI * 360) / 32768);
     iprintf("\x1b[1;1H\x1b[33mcoins %d", coinCount);
+#ifdef SCRIPT_DEBUG_DOOR
+    iprintf("\x1b[3;1H\x1b[37mwater %s tex frame %d ", waterOk() ? "ok" : "FAILED", (frame / 6) % WATER_FRAMES);
+    iprintf("\x1b[2;1H\x1b[37mdoor s%d t%3d ang%6d y%d  ", doorState, (int)(doorT * 100.0f), doorAng, (int)(py * 100.0f));
+#endif
 #ifdef SCRIPT_DEBUG_ENEMY
     iprintf("\x1b[2;1H\x1b[37me %d,%d s%d hp%d yaw%d   ", (int)(ex*10), (int)(ez*10), estate, ehp, (yawI*360)/32768);
 #endif
@@ -1141,7 +1242,7 @@ static void drawHud(void) {
     iprintf("\x1b[18;1H\x1b[33mfuzz %ld bad %ld   ", fuzzFrames, fuzzBad);
 #endif
     iprintf("\x1b[22;1H\x1b[37m %s", goalReached ? "obj: you made it up here!"
-                                : doorState != 0 ? "obj: cross the pit, climb up"
+                                : doorEverOpened ? "obj: cross the pit, climb up"
                                 : (everKilled || coinCount) ? "obj: open the east door (B)"
                                 : "obj: beat the shard (X)");
     iprintf("\x1b[23;1H\x1b[37mbuild %s  fps %2d \x1b[39m", __TIME__, gameFps);
@@ -1185,8 +1286,12 @@ static void fuzzStep(void) {
         pz = -3.5f + (float)(rnd16() % 700) * 0.01f;
         py = 3.5f; vy = 0.0f;
         int open = (int)((fuzzFrames / 900) & 1);
-        doorState = open ? 2 : 0;
-        boxes[BX_DOOR].topY = open ? DOOR_OPEN_TOP : DOOR_CLOSED_TOP;
+        doorState = open ? 2 : 0; doorT = open ? 1.0f : 0.0f; doorSign = (rnd16() & 1) ? 1 : -1;
+        doorAng = open ? doorSign * 8192 : 0; doorAabb();
+    }
+    if (fuzzFrames % 120 == 60) {                            /* keep it swinging, both ways */
+        if (doorState == 0) { doorSign = (rnd16() & 1) ? 1 : -1; doorState = 1; }
+        else if (doorState == 2) doorState = 3;
     }
     if (fuzzHold-- <= 0) {
         fuzzHold = 15 + rnd16() % 50;
@@ -1211,10 +1316,12 @@ static void fuzzStep(void) {
 int main(void) {
     videoSetMode(MODE_0_3D);
     vramSetBankA(VRAM_A_TEXTURE);
+    vramSetBankB(VRAM_B_TEXTURE);       /* A (128 KB) is the girl's texture; B holds the water frames */
 
     glInit();
     skelInit();
     npcInit();
+    waterInit();
     glEnable(GL_ANTIALIAS);
     glClearColor(20, 24, 40, 31);
     glClearPolyID(63);
@@ -1236,6 +1343,7 @@ int main(void) {
     nx = -1.6f; nz = -1.0f; nyaw = 16384;
     ex = ENEMY_HOME_X; ez = ENEMY_HOME_Z; ey = 0.0f; evy = 0.0f;
     vnyaw = angleOf(DOOR_X - vnx, 0.0f - vnz);
+    doorAabb();
     /* three coins on the goal ledge, for the climb */
     spawnCoin(13.3f, 1.8f + COIN_H, 1.2f, 0, 0, 0, 1);
     spawnCoin(13.9f, 1.8f + COIN_H, 1.8f, 0, 0, 0, 1);
@@ -1282,6 +1390,9 @@ int main(void) {
 #endif
 #ifdef SCRIPT_X_AT
             if (frame >= SCRIPT_X_AT && frame < SCRIPT_X_AT + 90 && (frame % 15) == 0) keys |= KEY_X;
+#endif
+#ifdef SCRIPT_B2_AT
+            if (frame == SCRIPT_B2_AT) keys |= KEY_B;
 #endif
 #ifdef SCRIPT_B_AT
             if (frame == SCRIPT_B_AT) keys |= KEY_B;
