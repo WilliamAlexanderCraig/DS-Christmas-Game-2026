@@ -14,6 +14,6 @@
   const params = new URLSearchParams(location.search);
   if (params.get('rom')) return;              /* player's loader handles it */
 
-  params.set('rom', '../christmas.nds');      /* default build */
+  params.set('rom', '../fieldtest.nds');      /* default build: the one being worked on */
   location.replace(location.pathname + '?' + params.toString());
 })();
