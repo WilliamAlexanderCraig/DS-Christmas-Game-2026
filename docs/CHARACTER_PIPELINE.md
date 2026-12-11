@@ -346,7 +346,7 @@ an A-pose, an armature scaled 0.01, 600 triangles, a face painted into a 2048^2 
 ## Sprint and the run gait
 Hold **Y** (web player default: the `A` key, remappable under Controls) to sprint; on the touch screen, tap the
 `[ Y ]` button to latch sprint on/off (the DS touch screen is single-touch, so it cannot be held while the touch stick is
-being used; the latch lets go after 40 still frames). Speed eases from `WALK_SPEED` 0.030 to `SPRINT_SPEED` 0.050
+being used; the latch survives standing still until you have moved with it, and lets go once you stop for 40 frames). Speed eases from `WALK_SPEED` 0.030 to `SPRINT_SPEED` 0.050
 (1.67x, about 3 units/s) over ~10 frames through `sprintBlend`; the same value drives the walk-to-run cross-fade.
 
 * **A real run clip, not the walk sped up.** The game's walk already plays its cycle ~3x faster than the clip's natural rate

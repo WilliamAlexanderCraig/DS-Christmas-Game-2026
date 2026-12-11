@@ -232,6 +232,7 @@ static int sprintBlend;          /* 0 walking .. 4096 sprinting: eases speed AND
 static int sprintDir;            /* +1 while sprinting is wanted, else -1 */
 static int sprintLatch;          /* touch: tapping [Y] latches sprint on/off (single-touch screen) */
 static int stillFrames;          /* how long we have not been moving; clears the latch */
+static int latchMoved;           /* the latch has been used to move: only then does stopping release it */
 static int prevTouchY;
 
 /* ---- animation state ------------------------------------------------------------
@@ -302,7 +303,7 @@ static void respawn(void) {
     vy = 0.0f; yawI = 0; faceTarget = 0; grounded = 1; jumpsLeft = 2;
     hp = MAX_HP; invuln = 60; standBox = -1;
     camX = px; camY = py; camZ = pz; camYawI = yawI;
-    walkPhase = 0.0f; walkBlend = 0; runPhase = 0.0f; sprintBlend = 0; sprintLatch = 0; stillFrames = 0;
+    walkPhase = 0.0f; walkBlend = 0; runPhase = 0.0f; sprintBlend = 0; sprintLatch = 0; latchMoved = 0; stillFrames = 0;
     airState = AIR_NONE; airT = 0; airBlend = 0; fadeW = 0; skelSetFade(0);
     throwing = 0; throwT = 0; throwReleaseNow = 0; attackPending = 0; skelSetOverlay(NULL, 0, 0);
 }
@@ -366,7 +367,7 @@ static void readInput(void) {
             else if (touchIn(150, 100, 250, 132, &t)) touchY = 1;
         }
     }
-    if (touchY && !prevTouchY) sprintLatch ^= 1;     /* a tap latches sprint on / off */
+    if (touchY && !prevTouchY) { sprintLatch ^= 1; latchMoved = 0; }     /* a tap latches sprint on / off */
     prevTouchY = touchY;
 }
 
@@ -568,8 +569,12 @@ static void updatePlayer(void) {
     sprintBlend += sprintDir * SPRINT_RAMP;
     if (sprintBlend > 4096) sprintBlend = 4096;
     if (sprintBlend < 0) sprintBlend = 0;
-    if (moving) stillFrames = 0;
-    else if (++stillFrames > 40) sprintLatch = 0;      /* stopped: the latch lets go */
+    if (moving) {
+        stillFrames = 0;
+        if (sprintLatch) latchMoved = 1;
+    } else if (++stillFrames > 40 && latchMoved) {     /* ran, then stopped: the latch lets go. (Tapping [Y] while */
+        sprintLatch = 0; latchMoved = 0;               /* standing still must survive until you start moving.) */
+    }
     const float spd = WALK_SPEED + (SPRINT_SPEED - WALK_SPEED) * (float)sprintBlend / 4096.0f;
 
     if (moving) {
