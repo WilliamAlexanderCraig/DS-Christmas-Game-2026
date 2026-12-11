@@ -1,0 +1,12 @@
+::: TOP
+\x1b[2J\x1b[2;0H\x1b[36m        * * * * * * * * *\x1b[39m
+\x1b[4;0H\x1b[33;1m         G I F T G A M E\x1b[39m
+\x1b[6;0H\x1b[36m        * * * * * * * * *\x1b[39m
+\x1b[9;0H   A little something made just
+\x1b[10;0H        for one person.
+\x1b[14;0H          >
+::: BOTTOM
+\x1b[2J\x1b[2;0H  \x1b[32mPRESS START\x1b[39m  (or tap here)
+\x1b[4;0H--------------------------------
+\x1b[6;0H D-PAD  move        A  confirm
+\x1b[7;0H START  begin       B  back
