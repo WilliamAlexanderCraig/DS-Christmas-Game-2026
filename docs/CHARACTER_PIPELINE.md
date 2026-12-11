@@ -90,19 +90,32 @@ them ~1.1 units below the feet. The rule that works:
 **Colour is baked per vertex, not textured.** The DS 8bpp palette path is
 fragile — after `glTexImage2D` + `glColorTableEXT` everything else in the scene
 rendered black, including geometry drawn before the character. Instead,
-## The canonical bake command (do not drop `--target-tris`)
+## The canonical bake command: `scripts/bake_character.sh`
 
-Every re-bake must pass `--target-tris 1900`. Without it the converter keeps all
-5,278 triangles, the DS silently drops everything past ~2,048 polygons, and the
-body (drawn after the hood and hands) disappears while the small pieces stay —
-exactly the "base mesh is invisible" report. `glb2ds.py` now exits with an error
-if the result exceeds 2,000 triangles. Re-bake, then `bin2s` the `.bin` files and
-`rm -rf build` before `make` (stale objects survive a data change).
+Always bake with `scripts/bake_character.sh`, never `glb2ds.py` by hand. It holds
+every flag that defines the look and the budget:
 
-```
-python3 tools/glb2ds.py --char <rig>.glb --anim <anims>.glb --clip Walking_A \
-    --frames 18 --target-tris 1900 --texture texture/skeleton_texture.png --out ../projects/fieldtest
-```
+* `--target-tris` (1790 + 100 generated bone triangles ~ 1900). Leaving it off keeps
+  all 5,278 triangles; the DS silently drops everything past ~2,048 polygons per
+  frame and the body vanishes while small pieces remain. The converter now exits
+  with an error above 2,000 triangles.
+* `--drop-meshes Hood,Cape` removes whole meshes.
+* `--drop-cells "Body:31,26,10;LegLeft:31;LegRight:31"` removes triangles by
+  **atlas swatch**. The KayKit atlas is an 8x4 grid of flat colours, so a swatch is
+  a material: 31 = yellow tunic/trousers, 26 = belt trim, 10 = tan hood/cape/collar,
+  17 = the dark bone colour, 27 = teal gloves/boots. Index = row*8 + col. Print the
+  swatch histogram per mesh before dropping anything.
+* `--fine-cells 17 --fine 0.45 --coarse 1.7` makes the vertex-clustering decimator
+  use a finer grid for bone triangles and a coarser one for gloves/boots. With the
+  clothes gone the remaining bones are thin and a uniform grid clusters them away.
+* `--bone-legs` generates thigh, shin, spine and hip-bar shafts (8/6-sided tapered
+  prisms rigidly weighted to the joints, added AFTER decimation). **This rig has no
+  bone geometry under its clothes**: the leg meshes are only trousers and boots, and
+  the body has no spine or pelvis, so removing the clothes leaves floating boots
+  unless these are generated.
+
+Re-baking also needs the `.bin` files turned into `.s` via `bin2s` and `rm -rf build`
+before `make` (the script does both).
 
 ## Attachment points (carried objects)
 

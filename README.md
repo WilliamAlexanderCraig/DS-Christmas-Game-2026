@@ -18,6 +18,13 @@ Keys are remappable: click **⌨ Controls** inside the player and press the key
 you want for each DS button (saved per browser). The touch screen works with a
 mouse too — every game draws its own touch controls.
 
+Two frame-rate readouts: the green badge on the top-left of the screen is the
+emulator's rate and its speed relative to a real DS (click it to hide; `?fps=0`
+starts hidden). `fieldtest.nds` also prints the *game's own* measured rate as
+`build HH:MM:SS  fps NN` on the last line of the bottom screen — the number that
+matters, because when a frame overruns, a real DS still refreshes at 60 while the
+game updates at 30.
+
 Deploys are automatic: everything under `docs/` is served by GitHub Pages, so a
 push updates the site in about a minute.
 
