@@ -71,8 +71,24 @@ texture, no palette, no VRAM, and the painted detail survives.
 so the feet plant at the rate the character actually covers ground, at any
 walk speed. `SKEL_STRIDE_WORLD = SKEL_STRIDE × SKEL_SCALE` where SKEL_STRIDE
 (0.784 model units/cycle) is *measured* by the converter from how far the foot
-travels through the cycle. Standing still eases to a mean pose baked alongside
-the frames (blending the whole cycle averages out to a neutral stance).
+travels through the cycle.
+
+Standing still eases to an idle pose. **Use a real frame (frame 0), never the
+arithmetic mean of the cycle** — averaging vertex positions across a skinned
+animation collapses limbs towards the body, because rotations do not average.
+Symptom: at rest the body/head shrink into a blob *inside* the hood while the
+rigid hood and cape (single-bone, unaffected) still render at full size, so it
+looks exactly like "the base mesh is missing but the hood renders".
+
+## Isolating pieces
+
+`skelMeshes[]` in `skeleton_data.h` carries each piece's triangle range and an
+`external` flag (hood/cape). `skelDrawMask(...)` takes a per-mesh visibility
+array. In the demo the bottom 40 px of the touch screen is a debug strip: the
+left third steps backwards through "all → no hood/cape → each mesh solo", the
+right third forwards, the middle toggles hood/cape. The HUD prints the current
+mode, so a screenshot identifies what is on screen without guessing. Every one
+of the ten pieces renders solo; nothing is dropped when all are submitted.
 
 **Submit the pose in batches.** One `glBegin(GL_TRIANGLES)` covering all 5,146
 triangles overruns the geometry FIFO; `BATCH_TRIS 96` with `glEnd()/glBegin()`
