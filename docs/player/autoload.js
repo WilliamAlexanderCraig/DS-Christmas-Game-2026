@@ -11,8 +11,11 @@
  * If anything fails, the player is left on its normal "choose ROM" screen.
  */
 (async () => {
-  const ROM_URL = new URL('../christmas.nds', location.href).href;
-  const ROM_NAME = 'christmas.nds';
+  /* which build to boot: ?rom=<file> (filename only, no paths), default the game */
+  const ALLOWED = ['christmas.nds', 'platformer_chase.nds', 'platformer_side.nds', 'shapes3d.nds'];
+  const wanted = new URLSearchParams(location.search).get('rom');
+  const ROM_NAME = ALLOWED.includes(wanted) ? wanted : 'christmas.nds';
+  const ROM_URL = new URL('../' + ROM_NAME, location.href).href;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   const input = () => document.getElementById('romInput');
