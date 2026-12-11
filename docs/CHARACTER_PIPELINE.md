@@ -107,6 +107,27 @@ between batches keeps it stable.
 | model height | 2.364 units (scaled by `SKEL_SCALE` = 0.86) |
 | ROM | 816 KB |
 
+## Facing, camera and the cape
+
+**The model is authored facing +Z, and libnds `glRotateY` turns +Z towards
+-X**, so the offset that makes a yaw-0 actor face +X (screen right, and the
+direction a chase camera sits behind) is `glRotateY(yaw + 8192)`. Get the sign
+wrong and the *chase* camera ends up looking at the character's face — which
+looks like "the hood is empty and the body is missing" at 256x192. Verify
+facing with the chase cam, not the side cam: from behind you must not see the
+emissive eyes.
+
+**The cape hides the torso completely from behind.** It is a rigid slab pinned
+to the chest with no cloth simulation, so a back view is hood + cape + hands
+with no visible body. It is hidden by default (`showMode 0`) and one touch tap
+restores it.
+
+**Camera framing matters more than it looks.** These are chibi models: the head
+and hood are ~50% of total height. A chase camera above head height looks down
+onto the hood and the character reads as a blob. Keep the eye near the
+character's chest height (camera Y +1.0 for a 1.9-unit character) and aim
+slightly down.
+
 ## Debugging notes
 
 Instrument the HUD, don't guess — `main.c` prints phase and blend, and the
