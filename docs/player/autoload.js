@@ -12,7 +12,7 @@
  */
 (async () => {
   /* which build to boot: ?rom=<file> (filename only, no paths), default the game */
-  const ALLOWED = ['christmas.nds', 'platformer_chase.nds', 'platformer_side.nds', 'shapes3d.nds'];
+  const ALLOWED = ['christmas.nds', 'fieldtest.nds', 'platformer_chase.nds', 'platformer_side.nds', 'shapes3d.nds'];
   const wanted = new URLSearchParams(location.search).get('rom');
   const ROM_NAME = ALLOWED.includes(wanted) ? wanted : 'christmas.nds';
   const ROM_URL = new URL('../' + ROM_NAME, location.href).href;
