@@ -57,17 +57,54 @@
 
   window.addEventListener('DOMContentLoaded', () => {
     const hint = document.getElementById('hint');
-    const t = setInterval(() => {
-      if (window.EJS_emulator && EJS_emulator.started) {
-        hint.textContent = 'running — click the screen once if you hear nothing';
-        clearInterval(t);
+    const debug = location.search.includes('debug');
+    let panel = null;
+    if (debug) {
+      panel = document.createElement('pre');
+      panel.style.cssText = 'position:fixed;left:8px;bottom:8px;margin:0;padding:8px 10px;'
+        + 'background:#000c;border:1px solid #2b323b;border-radius:6px;font:11px ui-monospace,monospace;'
+        + 'color:#9fe6a0;white-space:pre-wrap;max-width:60ch;z-index:9999';
+      document.body.appendChild(panel);
+      window.addEventListener('error', (e) => {
+        panel.dataset.err = (panel.dataset.err || '') + '\n' + e.message;
+      });
+    }
+
+    const read = () => {
+      try {
+        const m = EJS_emulator && EJS_emulator.gameManager && EJS_emulator.gameManager.Module;
+        if (!m) return 'module: not up yet';
+        const dims = m._get_video_dimensions ? m._get_video_dimensions() : '?';
+        const frames = m._get_current_frame_count ? m._get_current_frame_count() : '?';
+        const audio = m.SDL2 && m.SDL2.audioContext ? m.SDL2.audioContext.state : 'n/a';
+        return [
+          'isolated : ' + window.crossOriginIsolated,
+          'SAB      : ' + (typeof SharedArrayBuffer),
+          'started  : ' + (EJS_emulator.started) + ' / paused ' + (EJS_emulator.paused),
+          'modules  : ' + (m.calledRun ? 'running' : 'loading'),
+          'frames   : ' + frames,
+          'videoDim : ' + dims,
+          'audioCtx : ' + audio,
+        ].join('\n') + (panel.dataset.err ? '\nerrors   : ' + panel.dataset.err : '');
+      } catch (e) {
+        return 'probe failed: ' + e.message;
       }
-    }, 500);
+    };
+
+    const tick = setInterval(() => {
+      if (window.EJS_emulator && EJS_emulator.started && !panel) {
+        hint.textContent = 'running — click the screen once (audio browsers need a gesture)';
+        clearInterval(tick);
+      }
+      if (panel) panel.textContent = read();
+    }, 800);
+
     setTimeout(() => {
-      if (hint.textContent.startsWith('loading')) {
-        hint.textContent = 'if this stays blank, open the browser console and tell me what it says';
+      if (!window.EJS_emulator || !EJS_emulator.started) {
+        hint.textContent = 'the emulator core did not start — reload, and if it still fails '
+          + 'add "?debug=1" to the URL and send me the panel';
       }
-    }, 20000);
+    }, 25000);
   });
 </script>
 <script src="https://cdn.emulatorjs.org/stable/data/loader.js"></script>
