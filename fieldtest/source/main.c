@@ -25,6 +25,7 @@
 #include "skeleton.h"
 #include "npc.h"
 #include "water.h"
+#include "grass.h"
 #include "gait.h"
 
 /* ---- tuning ------------------------------------------------------------------*/
@@ -66,6 +67,10 @@ typedef struct {
 } Box;
 #define BF_HIDDEN 1          /* collides but is not drawn (an invisible collider) */
 #define BF_DOOR   2          /* the hinged door: NOT axis-aligned, see overlapsDoor() */
+#define BF_GRASS  4          /* the meadow floor: its top is one textured quad (grass.c) */
+
+#define NROCK 7              /* scattered boulders (solid) */
+#define NTREE 18             /* trees: a solid trunk here, a decorative crown in deco[] */
 
 enum {
     BX_GROUND, BX_STEP1, BX_STEP2, BX_STEP3, BX_LEDGE, BX_WALL, BX_LOWCRATE,
@@ -73,7 +78,11 @@ enum {
     BX_YARD_A, BX_YARD_B, BX_PLAT,                             /* beyond the door: a pit, a moving platform */
     BX_B1, BX_B2, BX_B3, BX_B4, BX_GOAL,                       /* the climb */
     BX_VILLAGER, BX_SHRINE,                                    /* invisible colliders for the two talkers */
-    BX_COUNT
+    BX_HEDGE_N, BX_HEDGE_S, BX_HEDGE_W,                        /* the meadow's walls: too tall to jump */
+    BX_HILL1, BX_HILL2, BX_HILL3, BX_HILL4,                    /* a terraced hill, each tier 0.7 high (one jump) */
+    BX_ROCK0,
+    BX_TREE0 = BX_ROCK0 + NROCK,
+    BX_COUNT = BX_TREE0 + NTREE
 };
 
 #define DOOR_X       5.0f
@@ -97,7 +106,7 @@ static int   doorEverOpened;
 
 static Box boxes[BX_COUNT] = {
     /* ground */
-    [BX_GROUND]   = {  0.0f,  0.0f, 11.0f, 9.0f,  0.0f, 0.5f,  96, 112,  88, 0 },
+    [BX_GROUND]   = { -10.25f, 0.0f, 31.5f, 36.0f, 0.0f, 0.5f,  96, 112,  88, BF_GRASS },   /* the meadow: x -26..5.5, z -18..18 */
     /* stepping blocks up to a ledge */
     [BX_STEP1]    = {  2.2f,  1.6f,  1.2f, 1.2f,  0.35f, 0.35f, 150, 126,  96, 0 },
     [BX_STEP2]    = {  3.4f,  2.4f,  1.2f, 1.2f,  0.70f, 0.35f, 160, 136, 104, 0 },
@@ -111,8 +120,8 @@ static Box boxes[BX_COUNT] = {
 
     /* a fence across the east edge with a door in it: two wall pieces, a lintel over
        the gap, and the door itself (slides down into the floor when opened) */
-    [BX_FWALL_A]  = {  DOOR_X, -2.65f, 0.4f, 3.7f, 2.2f, 2.2f, 124, 116, 108, 0 },
-    [BX_FWALL_B]  = {  DOOR_X,  2.65f, 0.4f, 3.7f, 2.2f, 2.2f, 124, 116, 108, 0 },
+    [BX_FWALL_A]  = {  DOOR_X, -9.4f, 0.4f, 17.2f, 2.2f, 2.2f, 124, 116, 108, 0 },   /* the fence now runs the whole east side */
+    [BX_FWALL_B]  = {  DOOR_X,  9.4f, 0.4f, 17.2f, 2.2f, 2.2f, 124, 116, 108, 0 },
     [BX_LINTEL]   = {  DOOR_X,  0.0f,  0.4f, 1.6f, 2.6f, 0.5f, 108, 102,  98, 0 },
     [BX_DOOR]     = {  DOOR_X,  0.0f,  0.3f, 1.56f, DOOR_H, DOOR_H, 156, 100, 58, BF_DOOR },   /* = the leaf's bounding box, kept up to date by doorAabb() */
 
@@ -130,6 +139,16 @@ static Box boxes[BX_COUNT] = {
 
     [BX_VILLAGER] = {  4.2f, -1.8f, 0.5f, 0.5f, 1.75f, 1.75f, 0, 0, 0, BF_HIDDEN },
     [BX_SHRINE]   = { -1.6f, -1.0f, 0.62f, 0.62f, 1.3f, 1.3f, 0, 0, 0, BF_HIDDEN },
+
+    /* the meadow's boundary: dark hedges 2.4 high (a double jump reaches 2.0) */
+    [BX_HEDGE_N]  = { -10.55f, -18.3f, 31.5f, 0.6f, 2.4f, 2.4f,  44,  84,  50, 0 },
+    [BX_HEDGE_S]  = { -10.55f,  18.3f, 31.5f, 0.6f, 2.4f, 2.4f,  44,  84,  50, 0 },
+    [BX_HEDGE_W]  = { -26.3f,    0.0f,  0.6f, 37.2f, 2.4f, 2.4f,  44,  84,  50, 0 },
+    /* a terraced hill with a flag on top: each tier is one jump (0.7) above the last */
+    [BX_HILL1]    = { -16.0f, -8.0f, 9.0f, 9.0f, 0.7f, 0.7f, 108, 134,  78, 0 },
+    [BX_HILL2]    = { -16.0f, -8.0f, 6.4f, 6.4f, 1.4f, 0.7f, 118, 140,  80, 0 },
+    [BX_HILL3]    = { -16.0f, -8.0f, 4.0f, 4.0f, 2.1f, 0.7f, 128, 146,  84, 0 },
+    [BX_HILL4]    = { -16.0f, -8.0f, 2.0f, 2.0f, 2.8f, 0.7f, 138, 152,  90, 0 },
 };
 #define NBOX BX_COUNT
 
@@ -194,23 +213,42 @@ static int overlapsBox(const Box *b, float x, float y, float z) {
            y + PLAYER_H > b->topY - b->h + EPS && y < b->topY - EPS;
 }
 
+/* The DS has no FPU: every float compare is a library call. With ~50 solids, testing every one
+   at every probe (several per frame) was the dominant cost, so the boxes within reach of the player
+   are listed once per frame (updateWorld) and the hit tests walk only that list. 2 units is more
+   than any single frame can move the player (or a platform can carry them). */
+static int nearIdx[BX_COUNT], nearN;
+static void buildNear(float x, float z) {
+    nearN = 0;
+    for (int i = 0; i < NBOX; i++) {
+        const Box *b = &boxes[i];
+        float dx = x - b->cx; if (dx < 0.0f) dx = -dx;
+        float dz = z - b->cz; if (dz < 0.0f) dz = -dz;
+        if (dx - b->w * 0.5f < 2.0f && dz - b->d * 0.5f < 2.0f) nearIdx[nearN++] = i;
+    }
+}
+
 static int hitAny(float x, float y, float z) {
-    for (int i = 0; i < NBOX; i++)
-        if (overlapsBox(&boxes[i], x, y, z)) return 1;
+    for (int k = 0; k < nearN; k++)
+        if (overlapsBox(&boxes[nearIdx[k]], x, y, z)) return 1;
     return 0;
 }
 
 /* highest top / lowest underside among the boxes overlapping the player there */
 static float hitsTop(float x, float y, float z, int *which) {
     float best = -1000.0f;
-    for (int i = 0; i < NBOX; i++)
+    for (int k = 0; k < nearN; k++) {
+        int i = nearIdx[k];
         if (overlapsBox(&boxes[i], x, y, z) && boxes[i].topY > best) { best = boxes[i].topY; if (which) *which = i; }
+    }
     return best;
 }
 static float hitsBottom(float x, float y, float z) {
     float best = 1000.0f;
-    for (int i = 0; i < NBOX; i++)
+    for (int k = 0; k < nearN; k++) {
+        int i = nearIdx[k];
         if (overlapsBox(&boxes[i], x, y, z) && boxes[i].topY - boxes[i].h < best) best = boxes[i].topY - boxes[i].h;
+    }
     return best;
 }
 
@@ -271,7 +309,7 @@ static int   vnyaw;
 static int   goalReached, everKilled;
 
 /* coins */
-#define MAX_COINS 16
+#define MAX_COINS 48
 #define COIN_H    0.20f          /* centre height above the surface it lies on */
 typedef struct { float x, y, z, vx, vy, vz; u8 on, rest, age; } Coin;
 static Coin coins[MAX_COINS];
@@ -300,7 +338,7 @@ static void say(const char *s, int frames) {
 
 static void respawn(void) {
     px = 0.0f; py = 0.0f; pz = 0.0f;
-    vy = 0.0f; yawI = 0; faceTarget = 0; grounded = 1; jumpsLeft = 2;
+    vy = 0.0f; yawI = 16384; faceTarget = 16384; grounded = 1; jumpsLeft = 2;    /* facing west, out over the meadow */
     hp = MAX_HP; invuln = 60; standBox = -1;
     camX = px; camY = py; camZ = pz; camYawI = yawI;
     walkPhase = 0.0f; walkBlend = 0; runPhase = 0.0f; sprintBlend = 0; sprintLatch = 0; latchMoved = 0; stillFrames = 0;
@@ -503,6 +541,7 @@ static void pushPlayer(float dx, float dz) { moveAxis(dx, 0.0f); moveAxis(0.0f, 
 /* the door and the moving platform. Riders are carried by the amount the platform
    moved; anything it moves into is pushed along instead of ending up inside it. */
 static void updateWorld(void) {
+    buildNear(px, pz);
     if (doorState == 1 || doorState == 3) {
         /* swing, eased at both ends. If the leaf would sweep into the player it simply stalls
            where it is (like a door with someone in the way) instead of pushing or lifting them */
@@ -771,14 +810,14 @@ static void updateVillager(void) {
 
 /* what the villager says depends on what you have done so far */
 static const char *villagerLine(int n) {
-    static const char *a[] = { "Hi! That east door is stuck.", "Try B right up against it.", "The shard guards some coins." };
+    static const char *a[] = { "Hi! That east door is stuck.", "Try B right up against it.", "The shard guards some coins.", "Coins lie all over the west." };
     static const char *b[] = { "It dropped coins! Grab them.", "Then try the east door." };
     static const char *c[] = { "Ride the orange platform.", "Then climb the blocks." };
     static const char *d[] = { "You made it up there!", "Quite the view, isn't it?" };
     if (goalReached)                       return d[n % 2];
     if (doorEverOpened)                    return c[n % 2];
     if (everKilled || coinCount > 0)       return b[n % 2];
-    return a[n % 3];
+    return a[n % 4];
 }
 
 /* ---- coins -------------------------------------------------------------------*/
@@ -822,7 +861,9 @@ static void updateCoins(void) {
             if (c->y < FALL_LIMIT) { c->on = 0; continue; }
         }
         if (c->age < 255) c->age++;
-        float dx = px - c->x, dz = pz - c->z, d2 = dx * dx + dz * dz;
+        float dx = px - c->x, dz = pz - c->z;
+        if (dx > 1.5f || dx < -1.5f || dz > 1.5f || dz < -1.5f) continue;     /* nowhere near: skip the maths */
+        float d2 = dx * dx + dz * dz;
         int level = c->y > py - 0.25f && c->y < py + PLAYER_H;       /* roughly at body height */
         if (c->rest && level && c->age > 30 && d2 < 0.9f * 0.9f && d2 > 0.0001f) {   /* a little magnet once it has settled */
             c->x += dx * 0.07f; c->z += dz * 0.07f;
@@ -965,12 +1006,15 @@ static void doAttack(void) {
 }
 
 /* ---- drawing -----------------------------------------------------------------*/
+/* Which faces are drawn: bit 0 top, 1 +z, 2 +x, 3 -z, 4 -x, 5 bottom. Everything uses all six
+   except world boxes, which pass the faces that point toward the eye (see boxFaces). */
+static int boxFaceMask = 0x3F;
 static void drawBox(const Box *b) {
-    static const float V[8][3] = {
-        {-0.5f,-0.5f, 0.5f},{ 0.5f,-0.5f, 0.5f},{ 0.5f,-0.5f,-0.5f},{-0.5f,-0.5f,-0.5f},
-        {-0.5f, 0.5f, 0.5f},{ 0.5f, 0.5f, 0.5f},{ 0.5f, 0.5f,-0.5f},{-0.5f, 0.5f,-0.5f}
+    static const s16 V[8][3] = {                   /* a unit box in 4.12: +-0.5 = +-2048 */
+        {-2048,-2048, 2048},{ 2048,-2048, 2048},{ 2048,-2048,-2048},{-2048,-2048,-2048},
+        {-2048, 2048, 2048},{ 2048, 2048, 2048},{ 2048, 2048,-2048},{-2048, 2048,-2048}
     };
-    static const int F[6][4] = {
+    static const u8 F[6][4] = {
         {4,5,6,7},{0,1,5,4},{1,2,6,5},{2,3,7,6},{3,0,4,7},{0,3,2,1}
     };
     static const int shade[6] = {255, 215, 180, 145, 115, 95};
@@ -979,13 +1023,14 @@ static void drawBox(const Box *b) {
     glTranslatef(b->cx, b->topY - b->h * 0.5f, b->cz);
     glScalef(b->w, b->h, b->d);
     for (int f = 0; f < 6; f++) {
+        if (!(boxFaceMask & (1 << f))) continue;
         glColor3b((u8)((b->r * shade[f]) >> 8),
                   (u8)((b->g * shade[f]) >> 8),
                   (u8)((b->b * shade[f]) >> 8));
         glBegin(GL_QUAD);
         for (int v = 0; v < 4; v++) {
-            const float *p = V[F[f][v]];
-            glVertex3v16(floattov16(p[0]), floattov16(p[1]), floattov16(p[2]));
+            const s16 *p = V[F[f][v]];
+            glVertex3v16(p[0], p[1], p[2]);
         }
         glEnd();
     }
@@ -1091,7 +1136,7 @@ static void drawDoor(void) {
    submitted. The GPU would clip it anyway, but only after it had spent time transforming and
    clipping every vertex; skipping it here costs two multiplies. */
 #define VIEW_TAN 0.80f
-static float viewEyeX, viewEyeZ, viewFx, viewFz;
+static float viewEyeX, viewEyeY, viewEyeZ, viewFx, viewFz;
 static int inView(float x, float z, float r) {
 #if defined(SCRIPT_EYE_X) || defined(NO_FRUSTUM)
     (void)x; (void)z; (void)r; return 1;
@@ -1104,11 +1149,44 @@ static int inView(float x, float z, float r) {
 #endif
 }
 
+/* The faces of a world box that face the camera. The hardware would cull the rest anyway, but only
+   after transforming their vertices; deciding here sends half as many through the geometry engine. */
+static int boxFaces(const Box *b) {
+#if defined(SCRIPT_EYE_X) || defined(SCRIPT_SIDEWAYS)
+    (void)b; return 0x3F;                                 /* test cameras do not follow the player */
+#else
+    int m = 0;
+    if (viewEyeY > b->topY)                  m |= 1;
+    if (viewEyeY < b->topY - b->h)           m |= 32;
+    if (viewEyeZ > b->cz + b->d * 0.5f)      m |= 2;
+    if (viewEyeX > b->cx + b->w * 0.5f)      m |= 4;
+    if (viewEyeZ < b->cz - b->d * 0.5f)      m |= 8;
+    if (viewEyeX < b->cx - b->w * 0.5f)      m |= 16;
+    return m;
+#endif
+}
+static void drawBoxFaces(const Box *b, int mask) { boxFaceMask = mask; drawBox(b); boxFaceMask = 0x3F; }
+
+/* decorative solids that nothing collides with: the tree crowns and the flag */
+static Box deco[2 * NTREE + 3];
+static int ndeco;
+static void drawDeco(void) {
+    for (int i = 0; i < ndeco; i++) {
+        const Box *b = &deco[i];
+        float dx = b->cx - camX, dz = b->cz - camZ;
+        if (dx * dx + dz * dz > 17.0f * 17.0f) continue;
+        if (!inView(b->cx, b->cz, 1.6f)) continue;
+        int m = boxFaces(b);
+        if (m) drawBoxFaces(b, m);
+    }
+}
+
 static void drawWorldBoxes(void) {
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(0));
     float cfx = (float)cosLerp(camYawI) / 4096.0f, cfz = (float)sinLerp(camYawI) / 4096.0f;
     float eyeX = camX - cfx * camDist, eyeZ = camZ - cfz * camDist;
     viewEyeX = eyeX; viewEyeZ = eyeZ; viewFx = cfx; viewFz = cfz;
+    viewEyeY = camY + CAM_HEIGHT;
     for (int i = 0; i < NBOX; i++) {
         const Box *b = &boxes[i];
         if (b->flags & BF_HIDDEN) continue;
@@ -1117,9 +1195,17 @@ static void drawWorldBoxes(void) {
         float reach = DRAW_RANGE + (b->w > b->d ? b->w : b->d) * 0.5f;
         if (dx * dx + dz * dz > reach * reach) continue;
         if (!inView(b->cx, b->cz, (b->w + b->d) * 0.71f * 0.5f + 0.2f)) continue;
-        drawBox(b);
+        int mask = boxFaces(b);
+        if (!mask) continue;
+        if ((b->flags & BF_GRASS) && grassOk()) {
+            if (mask & ~1) drawBoxFaces(b, mask & ~1);          /* its sides... */
+            if (mask & 1) grassDraw(b->cx, b->cz, b->w, b->d, b->topY);   /* ...and the top is one textured quad */
+            continue;
+        }
+        drawBoxFaces(b, mask);
     }
     if (inView(DOOR_X, 0.0f, 1.6f)) drawDoor();
+    drawDeco();
 }
 
 /* the villager: the girl model (npc.c), the same height as the player. She is drawn like the
@@ -1191,14 +1277,21 @@ static void applyCamera(void) {
        It retracts at once and eases back out, so it does not pump. */
     float hitLen = CAM_DIST;
     {
+        int camIdx[BX_COUNT], camN = 0;                   /* the solids the boom could possibly touch */
+        for (int i = 0; i < NBOX; i++) {
+            const Box *b = &boxes[i];
+            if (b->flags & BF_HIDDEN) continue;
+            float ddx = camX - b->cx; if (ddx < 0.0f) ddx = -ddx;
+            float ddz = camZ - b->cz; if (ddz < 0.0f) ddz = -ddz;
+            if (ddx - b->w * 0.5f < CAM_DIST + 0.5f && ddz - b->d * 0.5f < CAM_DIST + 0.5f) camIdx[camN++] = i;
+        }
         float y0 = camY + 0.95f, y1 = camY + CAM_HEIGHT;
         for (int k = 1; k <= 14; k++) {
             float t = (float)k / 14.0f;
             float sx = camX - fx * CAM_DIST * t, sz = camZ - fz * CAM_DIST * t, sy = y0 + (y1 - y0) * t;
             int blocked = 0;
-            for (int i = 0; i < NBOX && !blocked; i++) {
-                const Box *b = &boxes[i];
-                if (b->flags & BF_HIDDEN) continue;
+            for (int k = 0; k < camN && !blocked; k++) {
+                const Box *b = &boxes[camIdx[k]];
                 if (inside((Box *)b, sx, sz, 0.25f) && sy > b->topY - b->h - 0.25f && sy < b->topY + 0.25f) blocked = 1;
             }
             if (blocked) { hitLen = CAM_DIST * (float)(k - 1) / 14.0f; break; }
@@ -1325,8 +1418,8 @@ static void fpsTick(void) {
 static int fuzzHold, fuzzMove, fuzzSprint;
 static void fuzzStep(void) {
     if (fuzzFrames % 900 == 0) {
-        px = -5.0f + (float)(rnd16() % 1900) * 0.01f;
-        pz = -3.5f + (float)(rnd16() % 700) * 0.01f;
+        px = -25.0f + (float)(rnd16() % 3900) * 0.01f;
+        pz = -17.0f + (float)(rnd16() % 3400) * 0.01f;
         py = 3.5f; vy = 0.0f;
         int open = (int)((fuzzFrames / 900) & 1);
         doorState = open ? 2 : 0; doorT = open ? 1.0f : 0.0f; doorSign = (rnd16() & 1) ? 1 : -1;
@@ -1357,6 +1450,88 @@ static void fuzzStep(void) {
 }
 #endif
 
+/* generated from the layout script; edit freely */
+static const float treePos[][2] = {
+    {-9.00f, -14.00f},
+    {-13.00f, -15.50f},
+    {-19.50f, -15.50f},
+    {-24.00f, -11.00f},
+    {-24.00f, -3.00f},
+    {-23.00f, 4.00f},
+    {-24.00f, 10.00f},
+    {-22.00f, 14.50f},
+    {-16.00f, 16.00f},
+    {-12.00f, 14.00f},
+    {-7.50f, 15.50f},
+    {-9.00f, 8.50f},
+    {-15.50f, 8.00f},
+    {-18.50f, 4.50f},
+    {-14.50f, 0.20f},
+    {-21.50f, 8.50f},
+    {-6.50f, -11.00f},
+    {-9.50f, -8.20f}
+};
+static const float rockDef[][5] = {
+    {-8.50f, -3.80f, 1.60f, 1.20f, 0.90f},
+    {-12.50f, 4.50f, 1.30f, 1.50f, 0.70f},
+    {-20.50f, 0.50f, 2.20f, 1.60f, 1.15f},
+    {-9.50f, 10.50f, 1.50f, 1.50f, 0.80f},
+    {-18.50f, 12.50f, 1.80f, 1.30f, 0.95f},
+    {-23.50f, -14.00f, 1.40f, 1.40f, 0.80f},
+    {-6.50f, 6.50f, 1.10f, 1.10f, 0.60f}
+};
+static const float meadowCoin[][3] = {
+    {-7.00f, 0.00f, -2.20f},
+    {-9.00f, 0.00f, -2.20f},
+    {-11.00f, 0.00f, -2.20f},
+    {-13.00f, 0.00f, -2.20f},
+    {-15.00f, 0.00f, -2.20f},
+    {-17.00f, 0.00f, -2.20f},
+    {-19.00f, 0.00f, -2.20f},
+    {-21.00f, 0.00f, -2.20f},
+    {-23.00f, 0.00f, -2.20f},
+    {-7.80f, 0.00f, -8.00f},
+    {-11.90f, 0.00f, -0.90f},
+    {-16.00f, 0.00f, 0.20f},
+    {-20.10f, 0.00f, -0.90f},
+    {-23.10f, 0.00f, -3.90f},
+    {-24.20f, 0.00f, -8.00f},
+    {-23.10f, 0.00f, -12.10f},
+    {-16.00f, 0.00f, -16.20f},
+    {-11.90f, 0.00f, -15.10f},
+    {-8.90f, 0.00f, -12.10f},
+    {-19.85f, 0.70f, -8.00f},
+    {-12.15f, 0.70f, -8.00f},
+    {-18.80f, 1.40f, -8.00f},
+    {-13.20f, 1.40f, -8.00f},
+    {-17.50f, 2.10f, -8.00f},
+    {-14.50f, 2.10f, -8.00f},
+    {-16.00f, 2.80f, -8.00f}
+};
+
+/* Fill in the parts of the meadow that come from the tables above: boulders and tree trunks are
+   solids in boxes[]; tree crowns, the flag and the coins are not solid. */
+static void initMeadow(void) {
+    for (int i = 0; i < NROCK; i++) {
+        Box *b = &boxes[BX_ROCK0 + i];
+        u8 g = (u8)(118 + (i * 17) % 28);
+        *b = (Box){ rockDef[i][0], rockDef[i][1], rockDef[i][2], rockDef[i][3], rockDef[i][4], rockDef[i][4], g, (u8)(g - 4), (u8)(g - 10), 0 };
+    }
+    ndeco = 0;
+    for (int i = 0; i < NTREE; i++) {
+        float x = treePos[i][0], z = treePos[i][1];
+        boxes[BX_TREE0 + i] = (Box){ x, z, 0.55f, 0.55f, 2.7f, 2.7f, 104, 72, 46, 0 };         /* trunk: solid */
+        float k = (float)((i * 7) % 5) * 0.05f;                                                 /* a little variety */
+        deco[ndeco++] = (Box){ x, z, 2.3f, 2.3f, 4.0f, 1.3f, (u8)(52 + k * 80), (u8)(118 + k * 60), (u8)(62), 0 };   /* crown */
+        deco[ndeco++] = (Box){ x, z, 1.4f, 1.4f, 4.9f, 0.9f, (u8)(66 + k * 80), (u8)(138 + k * 60), (u8)(74), 0 };   /* top */
+    }
+    /* a flag on the hill: pole and a red pennant */
+    deco[ndeco++] = (Box){ -16.0f, -8.0f, 0.18f, 0.18f, 6.2f, 3.4f, 226, 220, 200, 0 };
+    deco[ndeco++] = (Box){ -16.0f, -7.55f, 0.06f, 0.9f, 6.2f, 0.7f, 200, 50, 50, 0 };
+    for (int i = 0; i < (int)(sizeof(meadowCoin) / sizeof(meadowCoin[0])); i++)
+        spawnCoin(meadowCoin[i][0], meadowCoin[i][1] + COIN_H, meadowCoin[i][2], 0, 0, 0, 1);
+}
+
 /* ---- main --------------------------------------------------------------------*/
 int main(void) {
     videoSetMode(MODE_0_3D);
@@ -1367,6 +1542,7 @@ int main(void) {
     skelInit();
     npcInit();
     waterInit();
+    grassInit();
     glEnable(GL_ANTIALIAS);
     glClearColor(20, 24, 40, 31);
     glClearPolyID(63);
@@ -1389,6 +1565,7 @@ int main(void) {
     ex = ENEMY_HOME_X; ez = ENEMY_HOME_Z; ey = 0.0f; evy = 0.0f;
     vnyaw = angleOf(DOOR_X - vnx, 0.0f - vnz);
     doorAabb();
+    initMeadow();
     /* three coins on the goal ledge, for the climb */
     spawnCoin(13.3f, 1.8f + COIN_H, 1.2f, 0, 0, 0, 1);
     spawnCoin(13.9f, 1.8f + COIN_H, 1.8f, 0, 0, 0, 1);

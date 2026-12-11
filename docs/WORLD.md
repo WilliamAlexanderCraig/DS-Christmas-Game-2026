@@ -84,3 +84,32 @@ respawns you at once ("splash!") instead of falling for seconds under the surfac
 pixels between frames 6 game-frames apart: ~50% differ.
 To animate something else the same way: generate or bake N frames, one `glTexImage2D` each with
 `GL_TEXTURE_WRAP_S|T` if it tiles, and bind `tex[(tick / ticksPerFrame) % N]` before drawing.
+
+## The meadow (the big area)
+West of the start there is now a 31.5 x 36 unit meadow (x -26..5.5, z -18..18; the old arena was 11 x 9) with a 2.4-high hedge
+around it and the fence extended along the whole east side so the door still matters. Run speed is 1.8 / 3.0 units/s, so
+crossing it takes 10-17 s. The game now starts facing west, out over it.
+
+* **Floor: one textured quad.** `grass.c` generates a 128x128 tile at start-up (colour patches from a wrapping lattice + per-pixel hash
+  noise + a few 2x2-texel flowers) and repeats it with the texture repeat mode every 5 units: 1 polygon whatever the size, and
+  something for the eye to slide past while sprinting. The quad is a unit quad scaled by the matrix (v16 only holds +-8).
+  Water frames (64 KB) + grass (32 KB) fit in VRAM bank B; if the grass did not fit, `grassOk()` is 0 and the floor is a plain box.
+* **Content** (`initMeadow()`, tables at the top of it; edit freely): 18 trees (a solid trunk in `boxes[]`, a crown and top in the
+  non-solid `deco[]` list, crown bottom 2.7 above the floor so the camera never sits inside it), 7 boulders (0.6-1.15 high), a
+  4-tier terraced hill (each tier 0.7 = one jump) with a flag on top, and 26 coins: a trail, a ring round the hill, and a staircase of
+  coins up it. `MAX_COINS` is 48. The villager mentions it.
+* **Layout was checked by script before it was typed in**: spacing between solids, margins from the hedges, and which coins would land
+  inside a tree or rock (they were moved or dropped).
+
+### What a bigger world cost, and what paid for it
+The DS has no FPU: every float compare or multiply is a library call, and the world went from 19 to 52 solids.
+* `buildNear()` lists the solids within 2 units of the player once per frame; `hitAny/hitsTop/hitsBottom` walk only that list
+  (the camera boom builds its own list of solids within the boom's reach).
+* World boxes send only the faces that point at the eye (`boxFaces()`): half the vertices through the geometry engine; the
+  hardware would have culled the others after transforming them. `drawBox` uses integer vertices (it was converting 72 float constants
+  per box per frame).
+* Coins skip their pickup maths unless the player is within 1.5 units.
+* Result: the frame rate while sprinting through the meadow is the same as before (about 55 in the emulator), polygons 361-1,356
+  in play (peak 1,422 in the fuzz).
+* Checked: collision fuzz over the whole meadow (random walking/jumping/sprinting, half aimed at solids): 0 bad in 69,240 frames; the
+  old-rule mutant: 87 bad in 68,940.
