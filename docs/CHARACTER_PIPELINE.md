@@ -117,6 +117,46 @@ every flag that defines the look and the budget:
 Re-baking also needs the `.bin` files turned into `.s` via `bin2s` and `rm -rf build`
 before `make` (the script does both).
 
+## Several animations and smooth transitions
+
+`bake_character.sh` bakes five clips back to back into one frame array
+(`--clip-spec NAME:file:clip:frames:loop|once[:t0:t1]`, repeatable): WALK (18),
+IDLE (12), JUMPSTART (6, trimmed to 0.20-0.50 s so the wind-up delay is skipped),
+JUMPAIR (8, loops), JUMPLAND (8). The header gets a `skelClips[]` table
+(first frame, count, loop, seconds) and `SKEL_CLIP_*` ids. 52 frames ~ 340 KB.
+
+* **The clip table's `first` offsets are cumulative.** The converter once wrote
+  every clip's start as 0 (the offset was read before the frames were appended),
+  so idle and jump silently played the walk frames and *screenshots still looked
+  plausible*. Always print the generated table (`0, 18, 30, 36, 44`) after a bake.
+* Root motion: none of these KayKit clips move the root, only the hips inside the
+  pose, so the physics position stays authoritative.
+* Pose = weighted mix of up to three clip samples (idle + walk + air). Idle<->walk
+  is `walkBlend` (walk is distance-driven so feet stay planted; idle is time
+  driven), and the air layer fades in over the top in 4 frames. Positions are
+  blended linearly, once per vertex into a scratch buffer, not per strip vertex.
+* Air layer states: START (Jump_Start once, 16 frames) -> LOOP (Jump_Idle) ->
+  LAND (Jump_Land once, 30 frames) -> fades out. A double jump restarts START.
+* **Discrete switches** (jump start, start->loop, double jump, landing) cannot be
+  smoothed by layer weights, so `skelFreeze()` snapshots the pose drawn last and
+  `skelSetFade()` dissolves it out over 5 frames. The hand matrix goes through the
+  same mix and fade, so a carried crate stays on the hand through every blend.
+* **Judge smoothness with `tools/anim_sim.py`, not screenshots.** It is a Python
+  port of the state machine run over the real baked frames; it reports per-frame
+  vertex motion. Reference: steady walk 0.024 mean / 0.22 fastest vertex; a plain
+  walk start/stop peaks at 1.8x. Findings that came from it:
+  - Jump_Start played over 10 frames moved the body 3.5x the steady walk (the
+    source clip stretches crouch -> extended in ~0.1 s). 16 frames: 2.2x.
+  - Speeding Jump_Land up 2x when running made a 5-frame crouch dive (3.4x).
+    Play it at normal speed and start fading it out after 12% of the clip instead.
+  - Take care that `JUMP_*_FRAMES` etc. in `main.c` match the constants in the tool.
+* Frame-exact captures: build one ROM per freeze frame with `include/script_cfg.h`
+  (`SCRIPT_FREEZE_AT`, `SCRIPT_JUMP1_AT`, `SCRIPT_CAMYAW 8192` for a profile view,
+  `SCRIPT_LOOP` for an endless stress cycle). The freeze loop waits two vblanks per
+  iteration, so the HUD fps reads 30 there: measure fps with SCRIPT_LOOP instead.
+* Cost: measured 60 fps (in-ROM meter) in the SCRIPT_LOOP stress run: walking,
+  jumping, three poses blended, crate in hand.
+
 ## Attachment points (carried objects)
 
 The DS has no runtime skeleton, so "parent an empty to a bone" is done at bake
