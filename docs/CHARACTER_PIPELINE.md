@@ -1,0 +1,103 @@
+# Rigged character on the DS: the KayKit rogue pipeline
+
+How a rigged, animated glTF character becomes a working DS character, and why
+each step exists. Written to be repeatable for any other KayKit model.
+
+## The constraint
+
+The DS geometry engine is fixed-function. There is **no vertex shader and no
+hardware skinning**, so a rigged glTF mesh cannot be handed to the hardware
+as-is. Two options exist:
+
+1. **Rigid per-bone drawing** — split the mesh by dominant joint and drive each
+   chunk with the matrix stack (31 slots). Cheap, but only works if the skin is
+   essentially rigid. Measured on this pack: only **35%** of vertices are bound
+   to a single joint, and **33%** blend across two or more. Rigid binding tears
+   at knees, elbows and shoulders.
+2. **Bake the deformation** — evaluate the skeleton at build time and ship the
+   deformed vertex positions as plain int16 arrays. Costs ROM/RAM, but the
+   runtime is trivial and the animation is exact.
+
+This project uses (2). 18 frames × 5,259 vertices = 555 KB of baked positions,
+which is comfortable on a 4 MB machine.
+
+## Steps
+
+```sh
+# 1. inspect the pack: tri count, joints, clips, atlas
+python3 tools/glb_info.py characters/gltf/Skeleton_Rogue.glb
+
+# 2. bake the walk cycle onto the mesh
+python3 tools/glb2ds.py \
+    --char  characters/gltf/Skeleton_Rogue.glb \
+    --anim  Animations/gltf/Rig_Medium/Rig_Medium_MovementBasic.glb \
+    --clip  Walking_A --frames 18 \
+    --texture texture/skeleton_texture.png \
+    --out   ../projects/platformer
+
+# 3. embed the blobs (the Makefile's .bin rule is broken, so go via bin2s)
+cd ../projects/platformer/data
+for f in skeleton_frames skeleton_idle skeleton_uvs skeleton_tris skeleton_colors; do
+    bin2s -a 4 $f.bin > $f.s
+done
+```
+
+## Details that matter
+
+**Animations live in a separate file.** `Skeleton_Rogue.glb` has no clips; the
+motion is in `Animations/gltf/Rig_Medium/Rig_Medium_MovementBasic.glb`
+(`Walking_A`, `Walking_B`, `Walking_C`, `Running_A/B`, `Jump_*`, `T-Pose`).
+Both use the same 23-joint rig, so clips retarget by **bone name**.
+
+**Non-skinned pieces need the bone-relative transform.** The hood and cape are
+separate meshes parented to `head` / `chest`. Their vertices are authored in
+their own node space, so feeding them to the skinning formula directly drops
+them ~1.1 units below the feet. The rule that works:
+
+    feed the bake  mesh_world_at_bind × vertex
+    (the bake then applies bone_now × inverse(bone_bind))
+
+**Colour is baked per vertex, not textured.** The DS 8bpp palette path is
+fragile — after `glTexImage2D` + `glColorTableEXT` everything else in the scene
+rendered black, including geometry drawn before the character. Instead,
+`glb2ds.py --texture` samples the atlas at each vertex UV and multiplies by a
+lambert term from the bind-pose normals, emitting one RGB15 per vertex. No
+texture, no palette, no VRAM, and the painted detail survives.
+
+**Animation phase is driven by distance, not time.** In `main.c`:
+
+    walkPhase += distanceThisFrame / SKEL_STRIDE_WORLD;
+
+so the feet plant at the rate the character actually covers ground, at any
+walk speed. `SKEL_STRIDE_WORLD = SKEL_STRIDE × SKEL_SCALE` where SKEL_STRIDE
+(0.784 model units/cycle) is *measured* by the converter from how far the foot
+travels through the cycle. Standing still eases to a mean pose baked alongside
+the frames (blending the whole cycle averages out to a neutral stance).
+
+**Submit the pose in batches.** One `glBegin(GL_TRIANGLES)` covering all 5,146
+triangles overruns the geometry FIFO; `BATCH_TRIS 96` with `glEnd()/glBegin()`
+between batches keeps it stable.
+
+## Numbers (Skeleton_Rogue + Walking_A)
+
+| quantity | value |
+|---|---|
+| triangles | 5,146 body + 132 emissive eyes |
+| vertices | 5,259 |
+| joints | 23 |
+| clip | `Walking_A`, 1.067 s |
+| baked frames | 18 |
+| stride | 0.784 model units / cycle |
+| model height | 2.364 units (scaled by `SKEL_SCALE` = 0.86) |
+| ROM | 816 KB |
+
+## Debugging notes
+
+Instrument the HUD, don't guess — `main.c` prints phase and blend, and the
+skeleton module exposes counts. Two real bugs found this way:
+
+* the idle pose was a single point (a broken nested comprehension in the
+  converter) — the character rendered as a *dot*, which looked like a camera
+  or vertex-format bug for a long time;
+* `bin2s`/linkage was fine, index and UV blobs were fine — the give-away was
+  `emit 15438` in the HUD while nothing appeared on screen.
