@@ -3,6 +3,36 @@
 How a rigged, animated glTF character becomes a working DS character, and why
 each step exists. Written to be repeatable for any other KayKit model.
 
+## The per-frame polygon cap (the one that cost days)
+
+**The DS geometry engine renders roughly 2048 polygons per frame and silently
+drops the rest.** There is no error, no stutter, no partial triangle — the
+surplus geometry just never appears. Symptoms look like a *modelling* bug:
+
+* the rigid extras (hood, cape) and the first few meshes draw, the rest vanish;
+* reversing the draw order makes a *different* subset appear;
+* every piece renders correctly when drawn on its own;
+* the object looks "half missing" or "wrong" rather than broken.
+
+That last one is the trap: you go hunting through skinning weights, bone
+assignments and buffer layout, when the data is perfect and the hardware simply
+refused the overflow.
+
+Diagnosis that proves it in one build: **draw the same meshes in reverse order**.
+If the visible set changes, it is a per-frame budget, not corrupt data.
+
+Fix, both applied here:
+
+1. **Decimate at build time** to a triangle budget (`--target-tris 1900`).
+   Vertex clustering + representative-vertex selection keeps each surviving
+   vertex's original uv/normal/bone weights, so skinning stays correct.
+   5,278 -> 1,900 triangles.
+2. **Triangle strips** (greedy) to cut vertex submissions from 3 per triangle
+   to ~1.4. Combined: 15,834 -> 2,700 submissions.
+
+Side effects, both welcome: frame rate went **33 fps -> 62 fps**, and the baked
+frames dropped from 555 KB to 98 KB (ROM 817 KB -> 289 KB).
+
 ## The constraint
 
 The DS geometry engine is fixed-function. There is **no vertex shader and no
@@ -98,14 +128,14 @@ between batches keeps it stable.
 
 | quantity | value |
 |---|---|
-| triangles | 5,146 body + 132 emissive eyes |
-| vertices | 5,259 |
+| triangles | 1,900 (decimated from 5,278 for the frame budget) |
+| vertices | 925 |
 | joints | 23 |
 | clip | `Walking_A`, 1.067 s |
 | baked frames | 18 |
 | stride | 0.784 model units / cycle |
 | model height | 2.364 units (scaled by `SKEL_SCALE` = 0.86) |
-| ROM | 816 KB |
+| ROM | 289 KB |
 
 ## Facing, camera and the cape
 
