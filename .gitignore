@@ -16,3 +16,6 @@ data/*.s
 .secrets/
 .DS_Store
 *.swp
+
+# the playtest page ships the ROM
+!docs/christmas.nds
