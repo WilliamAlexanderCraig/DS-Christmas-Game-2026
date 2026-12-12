@@ -194,9 +194,18 @@ static void testBandwidth(Sim *s) {
 static void testEvents(Sim *s) {
     simInit(s);
     simRun(s, 1000, 5);
-    netSendEvent(&s->a, 7, 3, s->l2.now);        /* "coin 3 picked up", id 7 */
+    netSetMe(&s->a, 640, -320, 0, 0, NET_F_GROUND);
+    netSendEvent(&s->a, 7, 3, s->l2.now);        /* "event 7, value 3" from host to client */
     simRun(s, 20, 5);
-    CHECK(s->b.pktsRx >= 1, "event never arrived");
+    NetEvent e;
+    CHECK(netPopEvent(&s->b, &e) == 1, "event never arrived");
+    CHECK(e.id == 7 && e.value == 3, "event id/value %d/%d", e.id, e.value);
+    CHECK(e.player == 0, "event player %d", e.player);
+    CHECK(e.x == 640 && e.z == -320, "event position %d,%d", e.x, e.z);
+    CHECK(netPopEvent(&s->b, &e) == 0, "event queue should be empty now");
+    /* and an event must NOT disturb the peer's state stream */
+    const NetPkt *st = netPeerState(&s->b, 0);
+    CHECK(st != NULL && st->type == NET_STATE, "event clobbered the state sample");
 }
 
 static void testOneSidedStart(Sim *s) {

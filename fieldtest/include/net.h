@@ -51,6 +51,13 @@ typedef struct {
     void *ctx;
 } NetLink;
 
+/* an EVENT as it arrived: what happened, where, and by whom */
+typedef struct {
+    uint8_t  player, id, value;
+    int16_t  x, z;
+} NetEvent;
+#define NET_EVENT_QUEUE 8
+
 typedef struct {
     int      live;
     int      have;                  /* at least one packet ever received */
@@ -70,6 +77,8 @@ typedef struct {
     NetPeer  peer[NET_MAX_PLAYERS];
     int      joins, leaves;         /* counters: the game watches these to spawn/despawn */
     uint32_t pktsRx, pktsTx, pktsDropped;
+    NetEvent ev[NET_EVENT_QUEUE];
+    int      evHead, evTail;
 } Net;
 
 int  netPack(const NetPkt *p, uint8_t *out);                 /* returns NET_PKT_BYTES */
@@ -83,6 +92,7 @@ int  netPump(Net *n, uint32_t nowMs);                        /* periodic HELLO/S
 
 int  netJoined(const Net *n);
 int  netPeerLive(const Net *n, int i);
+int  netPopEvent(Net *n, NetEvent *out);                     /* 1 = one event was queued */
 int  netPeerCount(const Net *n);
 const NetPkt *netPeerState(const Net *n, int i);             /* latest sample, or NULL */
 uint32_t netPeerAgeMs(const Net *n, int i, uint32_t nowMs);  /* how old that sample is */

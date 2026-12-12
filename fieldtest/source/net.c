@@ -82,6 +82,20 @@ void netSendEvent(Net *n, int eventId, int aux, uint32_t nowMs) {
 /* ---- receive ------------------------------------------------------------------------------------- */
 static void netAccept(Net *n, const NetPkt *p, uint32_t nowMs) {
     if (p->player == n->player || p->player >= NET_MAX_PLAYERS) { n->pktsDropped++; return; }
+    if (p->type == NET_EVENT) {                                       /* events are not state: queue and go */
+        int next = (n->evHead + 1) % NET_EVENT_QUEUE;
+        if (next != n->evTail) {
+            NetEvent *e = &n->ev[n->evHead];
+            e->player = p->player;
+            e->id = (uint8_t)(p->aux >> 8);
+            e->value = (uint8_t)(p->aux & 0xFF);
+            e->x = p->x;
+            e->z = p->z;
+            n->evHead = next;
+        }
+        n->pktsRx++;
+        return;
+    }
     NetPeer *peer = &n->peer[p->player];
     if (peer->have && p->type != NET_HELLO && p->type != NET_BYE) {
         int8_t d = (int8_t)(uint8_t)(p->seq - peer->lastSeq);
@@ -162,6 +176,13 @@ int netPump(Net *n, uint32_t nowMs) {
 
 /* ---- queries ------------------------------------------------------------------------------------- */
 int netJoined(const Net *n) { return netPeerCount(n) > 0; }
+
+int netPopEvent(Net *n, NetEvent *out) {
+    if (n->evTail == n->evHead) return 0;
+    if (out) *out = n->ev[n->evTail];
+    n->evTail = (n->evTail + 1) % NET_EVENT_QUEUE;
+    return 1;
+}
 
 int netPeerCount(const Net *n) {
     int c = 0;

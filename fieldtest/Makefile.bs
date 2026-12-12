@@ -10,7 +10,8 @@ WONDERFUL_TOOLCHAIN ?= /opt/data/nds-dev/wonderful
 NAME        := arm9bs
 SOURCEDIRS  := source data
 INCLUDEDIRS := include
-LIBS        := -lnds9
+LIBS        := -lnds9 -ldswifi9
+LIBDIRS     += $(BLOCKSDS)/libs/dswifi
 # BlocksDS uses picolibc: it has printf but not the newlib 'integer printf' alias this code writes with.
 DEFINES     := -Diprintf=printf
 

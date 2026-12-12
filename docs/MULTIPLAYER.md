@@ -47,8 +47,26 @@ its own motion. `skeleton.c` now has a palette table (0 = player, 1 = red enemy,
 scripted guest in a circle so the drawing, interpolation and gait can be tested with no radio at all - screenshot verified:
 a teal skeleton walking around the player, 60 fps, polygons 654/2048, worst frame 6.4 ms.
 
-Next: the NiFi transport (`source/nifi.c`, the nifitest code behind the `NetLink` vtable), then the co-op rules (coins,
-crate, door, enemy target, scene change) and the join menu.
+**Phase 2b: host authority for coins, and the NiFi transport wired in.**
+
+* `source/nifi.c` implements the `NetLink` vtable over dswifi's local multiplayer: start (host beacon on channel 6 /
+  client scan+join), a per-frame `nifiPoll` for the client's association, an IRQ-safe 4-slot ring between the packet
+  handler and the main loop, and send/receive (host addresses the first live client by AID). Compiled only under BlocksDS
+  (`__BLOCKSDS__`); every other build gets stubs, so the devkitPro single-player build cannot even initialise wifi.
+* Coins are now the host's decision for **both** players: `updateCoins` tests the guest's last position as well, with the
+  same height rule, and the host sends an EVENT for every coin taken. The client never decides: `handleNetEvents` removes
+  the live coin nearest to the event's position (so a dropped coin with a different index cannot desync the count).
+* The HUD shows `coins N p2 M` and an `mp` line (`host/client`, `link/wait/norad`, plus the guest position).
+* Verified on one console, no radio, with two scripted links (test builds only):
+  - `SCRIPT_MPLOOP` - the game runs as **host** with a fake link that walks a scripted peer to the coins: the teal guest
+    walked, the host awarded it **13 coins** (`coins 0 p2 13`), 60 fps;
+  - `SCRIPT_MPLOOPC` - the game runs as **client** with a fake host that sends STATE and one coin EVENT: the client showed
+    `mp C link`, the guest appeared, and its own counter went to `coins 1` when the event arrived.
+* Cost of the second character in a typical view: polygons 1044 -> 1336 (+292 in that frame, up to 598 when fully visible),
+  frame still 60 fps. The net layer itself is 40 packets/s = 560 bytes/s for two players.
+
+Next: the join menu (1 player / 2 players), the remaining shared state (door, crate, scene change, enemy target), and the
+hardware test of the radio with two consoles.
 
 ## 1. What the hardware offers
 

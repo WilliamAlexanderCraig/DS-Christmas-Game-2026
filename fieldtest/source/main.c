@@ -31,6 +31,7 @@
 #include "nav.h"
 #include "net.h"
 #include "peer.h"
+#include "nifi.h"
 #include "gait.h"
 
 /* ---- tuning ------------------------------------------------------------------*/
@@ -425,6 +426,12 @@ static int   goalReached, everKilled;
 typedef struct { float x, y, z, vx, vy, vz; u8 on, rest, age; } Coin;
 static Coin coins[MAX_COINS];
 static int coinCount;
+/* ---- the other player --------------------------------------------------------*/
+static Peer guest;                      /* drawn from the last state that arrived */
+static Net  mpNet;                      /* the session (idle until a link exists) */
+static int  mpOn;                       /* a multiplayer session is running */
+static int  guestCoins;                 /* coins the other player picked up (host decides) */
+
 
 #define ENEMY_HOME_X (-3.0f)
 #define ENEMY_HOME_Z   0.6f
@@ -986,16 +993,32 @@ static void updateCoins(void) {
         }
         if (c->age < 255) c->age++;
         float dx = px - c->x, dz = pz - c->z;
-        if (dx > 1.5f || dx < -1.5f || dz > 1.5f || dz < -1.5f) continue;     /* nowhere near: skip the maths */
+        float gdx = 0.0f, gdz = 0.0f;
+        int nearMe = !(dx > 1.5f || dx < -1.5f || dz > 1.5f || dz < -1.5f);
+        int nearGuest = 0;
+        if (mpOn && guest.live) {                                 /* the guest is a second player for everything below */
+            gdx = guest.x - c->x; gdz = guest.z - c->z;
+            nearGuest = !(gdx > 1.5f || gdx < -1.5f || gdz > 1.5f || gdz < -1.5f);
+        }
+        if (!nearMe && !nearGuest) continue;                      /* nowhere near either player: skip the maths */
         float d2 = dx * dx + dz * dz;
         int level = c->y > py - 0.25f && c->y < py + PLAYER_H;       /* roughly at body height */
         if (c->rest && level && c->age > 30 && d2 < 0.9f * 0.9f && d2 > 0.0001f) {   /* a little magnet once it has settled */
             c->x += dx * 0.07f; c->z += dz * 0.07f;
         }
-        if (level && c->age > 22 && d2 < 0.5f * 0.5f) {      /* a moment of burst before they can be grabbed */
-            c->on = 0; coinCount++;
-            say("coin!", 25);
+        /* Multiplayer: the HOST awards every coin, for both players, from the guest's last position. The
+           client never decides - it applies the EVENT the host sends (see handleNetEvents). */
+        int mineNow = nearMe && level && c->age > 22 && d2 < 0.5f * 0.5f;
+        int guestNow = 0;
+        if (nearGuest) {
+            float gd2 = gdx * gdx + gdz * gdz;
+            if (gd2 < 0.5f * 0.5f && c->age > 22) {
+                float gy = groundAt(guest.x, guest.z, 0.0f);
+                guestNow = c->y > gy - 0.25f && c->y < gy + PLAYER_H;
+            }
         }
+        if (mineNow) { c->on = 0; coinCount++; say("coin!", 25); if (mpOn) netSendEvent(&mpNet, 1, 0, (uint32_t)frame * 16u); }
+        else if (guestNow) { c->on = 0; guestCoins++; if (mpOn) netSendEvent(&mpNet, 1, 0, (uint32_t)frame * 16u); }
     }
 }
 
@@ -1025,10 +1048,6 @@ static float eWalkPh, eAnchX, eAnchZ;
 static int eNear[MAX_BOX], eNearN;
 static int eLastExp;                   /* cells the last search expanded (HUD) */
 
-/* ---- the other player --------------------------------------------------------*/
-static Peer guest;                      /* drawn from the last state that arrived */
-static Net  mpNet;                      /* the session (idle until a link exists) */
-static int  mpOn;                       /* a multiplayer session is running */
 static float eDbgTX, eDbgTZ, eDbgRX, eDbgRZ, eDbgAX, eDbgAZ; static int eDbgMode, eDbgErr, eDbgTurnOnly;   /* where he is steering, and how: 0 idle, 1 straight, 2 path, 3 no path yet */
 #ifdef SCRIPT_EFUZZ
 static float eSpeed = ENEMY_SPEED * 2.5f;       /* the fuzzer is about collision and routing, not pace */
@@ -1724,6 +1743,106 @@ static void drawPortal(void) {
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(0));
 }
 
+/* ---- multiplayer session ---------------------------------------------------------------------
+   Host: owns the world (coins and, later, the door and the scene) and beacons. Client: owns only its own
+   character and applies what the host sends. Both run the same code; the role decides who is allowed to
+   change shared state. */
+static void handleNetEvents(void) {
+    NetEvent e;
+    while (netPopEvent(&mpNet, &e)) {
+        if (e.id == 1) {                     /* a coin was taken: remove the one nearest to where it happened */
+            float ex = (float)e.x / 256.0f, ez = (float)e.z / 256.0f;
+            int best = -1; float bd = 1.3f * 1.3f;
+            for (int i = 0; i < MAX_COINS; i++) {
+                if (!coins[i].on) continue;
+                float dx = coins[i].x - ex, dz = coins[i].z - ez, d2 = dx * dx + dz * dz;
+                if (d2 < bd) { bd = d2; best = i; }
+            }
+            if (best >= 0) { coins[best].on = 0; coinCount++; }
+        }
+    }
+}
+
+static void mpTick(void) {
+    if (!mpOn) return;
+    uint32_t now = (uint32_t)frame * 16u;
+    nifiPoll();
+    netPoll(&mpNet, now);
+    netPump(&mpNet, now);
+    handleNetEvents();
+}
+
+#ifdef SCRIPT_MPLOOP
+/* A scripted second player with no radio at all: it walks to the nearest live coin and sends STATE packets at
+   20 Hz, so the whole host path (link -> session -> peer -> coin award -> HUD) runs on a single console. */
+static int fkX8, fkZ8, fkSeq; static uint32_t fkNext;
+static int fkSend(const void *buf, int len, void *ctx) { (void)buf; (void)ctx; return len; }
+static int fkRecv(void *buf, int cap, void *ctx) {
+    (void)ctx;
+    uint32_t now = (uint32_t)frame * 16u;
+    if (!fkX8) { fkX8 = (int)(-2.0f * 256.0f); fkZ8 = (int)(6.0f * 256.0f); }
+    if (now < fkNext) return 0;
+    fkNext = now + 50;                                     /* 20 Hz, like a real peer */
+    int best = -1;
+    for (int i = 0; i < MAX_COINS; i++) if (coins[i].on) { best = i; break; }   /* a stable target, no oscillation */
+    if (best >= 0) {
+        float dx = coins[best].x - (float)fkX8 / 256.0f, dz = coins[best].z - (float)fkZ8 / 256.0f;
+        float l = sqrtf32(floattof32(dx * dx + dz * dz)) / 4096.0f;
+        if (l > 0.02f) { fkX8 += (int)(dx / l * 0.10f * 256.0f); fkZ8 += (int)(dz / l * 0.10f * 256.0f); }
+    }
+    NetPkt p; memset(&p, 0, sizeof p);
+    p.type = NET_STATE; p.seq = (uint8_t)fkSeq++; p.player = 1;
+    p.x = (int16_t)fkX8; p.z = (int16_t)fkZ8;
+    p.phase = (uint16_t)((frame * 40) & 4095); p.flags = NET_F_GROUND;
+    if (cap < NET_PKT_BYTES) return 0;
+    netPack(&p, buf);
+    return NET_PKT_BYTES;
+}
+static const NetLink fakeLink = { fkSend, fkRecv, 0 };
+#endif
+
+#ifdef SCRIPT_MPLOOPC
+/* A scripted HOST for the client path: STATE packets from a fixed spot, then one "coin taken" EVENT
+   aimed at a real coin, so handleNetEvents() and the client's coin removal are exercised on one console. */
+static int fcSeq, fcEvent; static uint32_t fcNext;
+static int fcSend(const void *buf, int len, void *ctx) { (void)buf; (void)ctx; return len; }
+static int fcRecv(void *buf, int cap, void *ctx) {
+    (void)ctx;
+    uint32_t now = (uint32_t)frame * 16u;
+    if (now < fcNext) return 0;
+    fcNext = now + 50;
+    NetPkt p; memset(&p, 0, sizeof p);
+    if (frame > 150 && !fcEvent) {                       /* once: "I took that coin over there" */
+        int t = -1;
+        for (int i = 0; i < MAX_COINS; i++) if (coins[i].on) { t = i; break; }
+        if (t >= 0 && coins[t].x < px - 1.0f) {          /* pick one away from the local player */
+            p.type = NET_EVENT; p.seq = (uint8_t)fcSeq++; p.player = 0;
+            p.x = (int16_t)(coins[t].x * 256.0f); p.z = (int16_t)(coins[t].z * 256.0f);
+            p.aux = (uint16_t)(1 << 8);                  /* event id 1 = coin taken */
+            fcEvent = 1;
+            if (cap < NET_PKT_BYTES) return 0;
+            netPack(&p, buf);
+            return NET_PKT_BYTES;
+        }
+    }
+    p.type = NET_STATE; p.seq = (uint8_t)fcSeq++; p.player = 0;
+    p.x = (int16_t)(-2.0f * 256.0f); p.z = (int16_t)(6.0f * 256.0f);
+    p.flags = NET_F_GROUND; p.phase = (uint16_t)((frame * 30) & 4095);
+    if (cap < NET_PKT_BYTES) return 0;
+    netPack(&p, buf);
+    return NET_PKT_BYTES;
+}
+static const NetLink fakeHostLink = { fcSend, fcRecv, 0 };
+#endif
+
+static void mpBegin(int role, const NetLink *link) {
+    if (mpOn) return;
+    guest.live = 0; guest.have = 0;
+    netInit(&mpNet, link, role, (uint32_t)frame * 16u);
+    mpOn = 1;                                             /* the session exists; the radio may still be joining */
+    nifiStart(role);                                       /* a stub where there is no radio (devkitPro) */
+}
+
 /* The remote player. With no link it does nothing; SCRIPT_MPGHOST drives a scripted one so the co-op
    drawing, interpolation and gait can be checked without a second console. */
 static void updateGuest(int nowMs) {
@@ -1872,10 +1991,13 @@ static const char *promptNow;                            /* computed once per fr
 static u32 hudKey(int r) {
     switch (r) {
     case 0:  return (u32)hp | ((u32)ehp << 4) | ((u32)(estate == 0) << 8);
-    case 1:  return (u32)coinCount;
+    case 1:  return (u32)coinCount * 37u + (u32)guestCoins;
     case 13: case 15: case 16: case 18: return (u32)profWorstShow * 977u + profShow[PF_UPD] + profShow[PF_WORLD] * 7u + profShow[PF_PLAYER] * 13u + profBuildShow + profShow[PF_EN] * 31u;
 #if defined(SCRIPT_EFUZZ) || defined(SCRIPT_DEBUG_ENEMY)
     case 7: case 8: case 9: case 12: return (u32)(frame >> 2);
+#endif
+#if !(defined(SCRIPT_FUZZ) || defined(SCRIPT_EFUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM) || defined(SCRIPT_DEBUG_TRANS))
+    case 3:  return mpOn ? (0x80000000u | (u32)mpNet.role | ((u32)netJoined(&mpNet) << 1) | ((u32)nifiReady() << 2) | ((u32)(frame >> 4) << 3)) : 0;
 #endif
     case 4: case 5: return texBytes * 7u + (u32)scene * 131u + loadTicks;
     case 14: return (sprintBlend > 2048 || sprintLatch) ? 1u : 0u;
@@ -1902,7 +2024,16 @@ static void hudPrint(int r) {
         for (int i = 0; i < ENEMY_HP; i++)
             iprintf(i < ehp && estate == 0 ? "\x1b[31m#" : "\x1b[30m.");
         break;
-    case 1:  iprintf("\x1b[1;1H\x1b[33mcoins %-5d", coinCount); break;
+    case 1:  if (mpOn) iprintf("\x1b[1;1H\x1b[33mcoins %-3d p2 %-3d", coinCount, guestCoins);
+             else iprintf("\x1b[1;1H\x1b[33mcoins %-5d", coinCount); break;
+#if !(defined(SCRIPT_FUZZ) || defined(SCRIPT_EFUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM) || defined(SCRIPT_DEBUG_TRANS))
+    case 3:  if (mpOn) {
+                 iprintf("\x1b[3;1H\x1b[36mmp %s %s", mpNet.role == NET_ROLE_HOST ? "H" : "C",
+                     netJoined(&mpNet) ? "link" : (nifiReady() ? "wait" : "norad"));
+                 if (guest.live) iprintf(" g%d,%d ", (int)(guest.x * 10), (int)(guest.z * 10));
+             }
+             break;
+#endif
     case 13: iprintf("\x1b[13;1H\x1b[37mu%d.%d c%d.%d w%d.%d o%d.%d ", T10(profShow[PF_UPD]), T10(profShow[PF_CAM]), T10(profShow[PF_WORLD]), T10(profShow[PF_OTHER])); break;
     case 4:  iprintf("\x1b[4;19H\x1b[37mtex %3dK  ", (int)(texBytes >> 10)); break;
     case 5:  iprintf("\x1b[5;19H\x1b[37m%s ld %3dms", scene == SC_MEADOW ? "A" : "B", (int)(loadTicks * 1000u / 32728u)); break;
@@ -2440,6 +2571,18 @@ int main(void) {
 #ifdef SCRIPT_HOLD
             if (frame < 5) held = 1;                              /* grab it once, so it can be thrown */
 #endif
+#ifdef SCRIPT_MP_HOST
+            if (frame == 3) mpBegin(NET_ROLE_HOST, nifiLink());
+#endif
+#ifdef SCRIPT_MP_CLIENT
+            if (frame == 3) mpBegin(NET_ROLE_CLIENT, nifiLink());
+#endif
+#ifdef SCRIPT_MPLOOP
+            if (frame == 3) mpBegin(NET_ROLE_HOST, &fakeLink);
+#endif
+#ifdef SCRIPT_MPLOOPC
+            if (frame == 3) mpBegin(NET_ROLE_CLIENT, &fakeHostLink);
+#endif
 #ifdef SCRIPT_LOOP        /* endless walk bursts + jumps: worst-case blend load, for fps sampling */
             if (frame % 50 == 0) keys |= KEY_A;
             if (frame % 100 == 5) held = 1;                       /* re-grab the crate ... */
@@ -2512,6 +2655,7 @@ int main(void) {
             else if (held) releaseCrate();
         }
         if (inMeadow()) { updateNpc(); updateVillager(); profMark(PF_UPD); updateEnemy(); profMark(PF_EN); }
+        mpTick();                                                  /* the radio and the session, if any */
         updateGuest(frame * 16);                                  /* the other player, if any */
         updateCoins();
 #ifndef SCRIPT_EFUZZ                  /* the enemy fuzzer drops targets anywhere, including in the gateway: no scene changes while it runs */
