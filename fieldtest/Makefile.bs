@@ -1,0 +1,29 @@
+# BlocksDS build. The devkitPro build stays in ./Makefile; this one exists because BlocksDS's dswifi
+# is the only one with local-multiplayer (NiFi) support, and because its ARM7 core already contains it.
+#
+#   make -f Makefile.bs            -> fieldtest_bs.nds
+#   make -f Makefile.bs clean
+BLOCKSDS            ?= /opt/data/nds-dev/wonderful/thirdparty/blocksds/core
+BLOCKSDSEXT         ?= /opt/data/nds-dev/wonderful/thirdparty/blocksds/external
+WONDERFUL_TOOLCHAIN ?= /opt/data/nds-dev/wonderful
+
+NAME        := arm9bs
+SOURCEDIRS  := source data
+INCLUDEDIRS := include
+LIBS        := -lnds9
+# BlocksDS uses picolibc: it has printf but not the newlib 'integer printf' alias this code writes with.
+DEFINES     := -Diprintf=printf
+
+include $(BLOCKSDS)/sys/default_makefiles/rom_arm9arm7/Makefile.arm9
+
+ROM := fieldtest_bs.nds
+
+.PHONY: all rom
+all: $(ROM)
+rom: $(ROM)
+
+$(ROM): $(ELF)
+	@echo "  NDSTOOL $@"
+	$(BLOCKSDS)/tools/ndstool/ndstool -c $@ \
+		-7 $(BLOCKSDS)/sys/default_arm7/arm7.elf -9 $(ELF) \
+		-b $(BLOCKSDS)/sys/icon.bmp "fieldtest;BlocksDS build"

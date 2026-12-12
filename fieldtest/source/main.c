@@ -29,6 +29,8 @@
 #include "tree.h"
 #include "texstat.h"
 #include "nav.h"
+#include "net.h"
+#include "peer.h"
 #include "gait.h"
 
 /* ---- tuning ------------------------------------------------------------------*/
@@ -1022,6 +1024,11 @@ static int eyaw = 24576, eMove, eAtkT, eAggro, eHavePath, eSearching, ePathI, eR
 static float eWalkPh, eAnchX, eAnchZ;
 static int eNear[MAX_BOX], eNearN;
 static int eLastExp;                   /* cells the last search expanded (HUD) */
+
+/* ---- the other player --------------------------------------------------------*/
+static Peer guest;                      /* drawn from the last state that arrived */
+static Net  mpNet;                      /* the session (idle until a link exists) */
+static int  mpOn;                       /* a multiplayer session is running */
 static float eDbgTX, eDbgTZ, eDbgRX, eDbgRZ, eDbgAX, eDbgAZ; static int eDbgMode, eDbgErr, eDbgTurnOnly;   /* where he is steering, and how: 0 idle, 1 straight, 2 path, 3 no path yet */
 #ifdef SCRIPT_EFUZZ
 static float eSpeed = ENEMY_SPEED * 2.5f;       /* the fuzzer is about collision and routing, not pace */
@@ -1717,6 +1724,37 @@ static void drawPortal(void) {
     glPolyFmt(POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(0));
 }
 
+/* The remote player. With no link it does nothing; SCRIPT_MPGHOST drives a scripted one so the co-op
+   drawing, interpolation and gait can be checked without a second console. */
+static void updateGuest(int nowMs) {
+#ifdef SCRIPT_MPGHOST
+    (void)mpNet; (void)mpOn;
+    int a = (frame * 45) & 32767;
+    int gx8 = (int)(px * 256.0f) + cosLerp(a) / 8;          /* a 2-unit circle around the player */
+    int gz8 = (int)(pz * 256.0f) + sinLerp(a) / 8;
+    peerSetTarget(&guest, gx8, gz8, (a + 8192) & 32767, (frame * 40) & 4095, NET_F_GROUND, nowMs);
+#else
+    const NetPkt *pk = mpOn ? netPeerState(&mpNet, 1) : NULL;
+    if (pk) peerSetTarget(&guest, pk->x, pk->z, pk->yaw, pk->phase, pk->flags, nowMs);
+#endif
+    peerUpdate(&guest, nowMs, 16);
+}
+
+static void drawGuest(void) {
+    if (!guest.live) return;
+    SkelMix m; m.n = 0;
+    int wMove = guest.blend, wIdle = 4096 - guest.blend;
+    if (wMove) skelClipPose(&m.p[m.n++], SKEL_CLIP_WALK, guest.phase, wMove);
+    if (wIdle) skelClipPose(&m.p[m.n++], SKEL_CLIP_IDLE, (float)((frame + 17) & 63) / 64.0f, wIdle);
+    float gy = groundAt(guest.x, guest.z, 0.0f);
+    glPushMatrix();
+    glTranslatef(guest.x, gy, guest.z);
+    glRotateYi((8192 - (int)(guest.yaw + 0.5f)) & 32767);
+    glScalef(SKEL_SCALE, SKEL_SCALE, SKEL_SCALE);
+    skelDrawGuest(&m, 256, 256, 256, NULL, 0, 0);
+    glPopMatrix(1);
+}
+
 static void drawScene(void) {
     drawWorldBoxes();
     profMark(PF_WORLD);
@@ -1732,6 +1770,7 @@ static void drawScene(void) {
     drawPortal();
 
     profMark(PF_OTHER);
+    if (guest.live && inView(guest.x, guest.z, 0.6f)) drawGuest();   /* before the player: its hand matrix stays the last built */
     drawCharacter(px, py, pz, yawI, &curMix, 256, 256, 256);
     profMark(PF_PLAYER);
 }
@@ -2473,6 +2512,7 @@ int main(void) {
             else if (held) releaseCrate();
         }
         if (inMeadow()) { updateNpc(); updateVillager(); profMark(PF_UPD); updateEnemy(); profMark(PF_EN); }
+        updateGuest(frame * 16);                                  /* the other player, if any */
         updateCoins();
 #ifndef SCRIPT_EFUZZ                  /* the enemy fuzzer drops targets anywhere, including in the gateway: no scene changes while it runs */
         checkPortal();

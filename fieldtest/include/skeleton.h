@@ -42,5 +42,6 @@ void skelHandMix(const SkelMix *m, m4x3 *out);
 /* The same mesh in the red palette (the enemy), with its own optional upper-body overlay (e.g. the throw swing as an attack);
    the player's overlay and fade are left untouched. Draw it BEFORE the player: the hand matrix is taken from the last pose built. */
 void skelDrawEnemy(const SkelMix *m, int tr, int tg, int tb, const SkelPose *pose, int refFrame, int weight);
+void skelDrawGuest(const SkelMix *m, int tr, int tg, int tb, const SkelPose *pose, int refFrame, int weight);   /* a second player, teal */
 
 #endif

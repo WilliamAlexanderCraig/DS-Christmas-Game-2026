@@ -6,6 +6,50 @@ research (what the hardware, the SDK and the emulators can actually do), then th
 Short version: the DS side is a solved problem *if* we replace one library; the emulator supports the hardware path; the
 browser player already has a Wi-Fi bridge that can do local play between tabs.
 
+## 0. Baseline to revert to
+
+The single-player game, before any multiplayer work, is git tag **`sp-baseline`** (commit `66deece`, ROM
+`docs/fieldtest.nds` md5 `30adf1cd4cdd664798abaa6bb19747db`, 60 fps, 598-triangle character, A* enemy).
+Rebuild it with `git checkout sp-baseline && cd fieldtest && make`, or restore the ROM from the tag. Every phase below must
+keep that ROM reachable: multiplayer code is compiled in but never started in single-player.
+
+## Progress log
+
+**Phase 0a (BlocksDS port): done.** The game builds with BlocksDS (`make -f Makefile.bs` -> `fieldtest_bs.nds`) and runs: meadow and snow yard, 60 fps, `poly 654/2048`, worst frame 7.3 ms - the same numbers as the
+devkitPro build. A frozen-frame pixel diff of the two toolchains' builds: 94 % of pixels identical, the rest differ by one
+5-bit colour step in the textures (different RGB888->RGB555 rounding), geometry and characters bit-identical.
+Three things the port needed:
+* `iprintf` does not exist in picolibc: `DEFINES := -Diprintf=printf` in `Makefile.bs`.
+* `sys/default_arm7/arm7.elf` already contains the wifi code (`Wifi_BeaconSetup`, `Wifi_BBInit`, ...): no custom ARM7 build.
+* ndstool writes a power-of-two capacity in the header; a small ROM must be padded to it (`truncate -s 262144`) or melonDS
+  reads past the end and shows a blank window.
+
+**Phase 0b (NiFi smoke test): half done, and the half that matters is good.** `nifitest/` (in the repo) builds two
+ROMs from one source (`make ROLE=host` / `ROLE=client`). Under melonDS:
+* host: `wifi init ok`, `host mode ready`, `beacon on ch 6`, tx counting up (10 Hz);
+* client: `wifi init ok`, `client mode ready`, `assoc 1 Searching`, waiting.
+
+So the library, the ARM7 core and the emulated wifi hardware all work. **The two-instance association is not yet proven**: it
+needs melonDS's LAN/multiplayer UI, which cannot be driven on this headless Xvfb (no window manager, menus do not open), so it
+moves to the hardware test - or to a window-manager-enabled session.
+
+**Phase 1 (link layer): done.** `include/net.h` + `source/net.c`: 14-byte packets, sequence numbers, HELLO/STATE/EVENT/BYE,
+join/leave counters, peer timeout, and a transport vtable (`send`/`recv`) so the same code runs over NiFi, a fake link, or a
+test. `tools/test_net.c` runs two sessions in one process over a link with configurable loss, latency and reordering:
+34 checks, 0 failures - join, state sync, 30 % loss, reordering (old packets dropped), timeout + rejoin, BYE, 40 packets/s =
+560 bytes/s for two players, events, one-sided start. Mutants prove it bites: removing the sequence check fails the reorder
+test, removing the timeout fails the rejoin test.
+
+**Phase 2 (co-op, started).** `include/peer.h` + `source/peer.c`: the remote character is a target + an eased drawn body
+(~90 ms time constant), with the walk phase taken from the sender so its feet match its speed, and an idle/walk blend from
+its own motion. `skeleton.c` now has a palette table (0 = player, 1 = red enemy, 2 = teal guest) and `skelDrawGuest()`.
+`main.c` draws the guest before the player (so the player's hand matrix stays the last one built). `SCRIPT_MPGHOST` drives a
+scripted guest in a circle so the drawing, interpolation and gait can be tested with no radio at all - screenshot verified:
+a teal skeleton walking around the player, 60 fps, polygons 654/2048, worst frame 6.4 ms.
+
+Next: the NiFi transport (`source/nifi.c`, the nifitest code behind the `NetLink` vtable), then the co-op rules (coins,
+crate, door, enemy target, scene change) and the join menu.
+
 ## 1. What the hardware offers
 
 | | |

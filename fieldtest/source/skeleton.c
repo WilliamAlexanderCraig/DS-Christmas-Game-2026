@@ -58,16 +58,18 @@ static inline rgb tinted(u16 c) {
 /* The red variant (the enemy): the same mesh, recoloured. Per vertex, luminance of the original colour -> a red of the same
    brightness (so the shading in the atlas, the dark skull against the lighter limbs, survives), and the glowing eyes become
    a hot yellow-orange. Built once at start-up: 418 vertices, nothing per frame. */
-static u16 redCols[SKEL_VERT_COUNT];
-static int usePalette;                         /* 0 = the original colours, 1 = red */
+static u16 palCols[2][SKEL_VERT_COUNT];             /* palette 1 = red (the enemy), 2 = teal (a guest player) */
+static int usePalette;                            /* 0 = the original colours, 1..2 = see above */
 
 void skelInit(void) {
     for (int v = 0; v < SKEL_VERT_COUNT; v++) {
         int c = COLS[v], r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
-        int L = (r * 77 + g * 150 + b * 29) >> 8;                 /* 0..31 */
-        int R = L * 7 / 4 + 4, G = L * 2 / 7, B = L * 2 / 7;
-        if (R > 31) R = 31;
-        redCols[v] = (u16)(R | (G << 5) | (B << 10));
+        int L = (r * 77 + g * 150 + b * 29) >> 8;                 /* luminance 0..31, keeps the model's shading */
+        int R, G, B;
+        R = L * 7 / 4 + 4; G = L * 2 / 7; B = L * 2 / 7;          /* red: hot */
+        palCols[0][v] = (u16)((R > 31 ? 31 : R) | ((G > 31 ? 31 : G) << 5) | ((B > 31 ? 31 : B) << 10));
+        R = L * 3 / 5 + 2; G = L * 3 / 2 + 6; B = L * 3 / 2 + 6;  /* teal: a guest, bright enough to pick out at a distance */
+        palCols[1][v] = (u16)((R > 31 ? 31 : R) | ((G > 31 ? 31 : G) << 5) | ((B > 31 ? 31 : B) << 10));
     }
 }
 
@@ -206,7 +208,7 @@ void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
     u16 t1 = TIMER_DATA(0);
     skelProfBuild += (u16)(t1 - t0);
 
-    const u16 *cols = usePalette ? redCols : COLS;
+    const u16 *cols = usePalette ? palCols[usePalette - 1] : COLS;
     const u16 *p = STRIPS;
     int stripIdx = 0;
 
@@ -239,11 +241,20 @@ void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
 
 /* Draw a second character with the red palette. It must not inherit the player's throw overlay or fade (those are global to
    this file), so they are saved, replaced by the enemy's own (a NULL overlay pose = none), and restored. */
-void skelDrawEnemy(const SkelMix *m, int tr, int tg, int tb, const SkelPose *pose, int refFrame, int weight) {
+static void skelDrawActor(const SkelMix *m, int tr, int tg, int tb, int palette, const SkelPose *pose, int refFrame, int weight) {
     SkelPose keepOvl = ovl; int keepRef = ovlRef, keepW = ovlW, keepFade = fadeW;
     if (pose && weight > 0) skelSetOverlay(pose, refFrame, weight); else ovlW = 0;
-    fadeW = 0; usePalette = 1;
+    fadeW = 0; usePalette = palette;
     skelDrawMix(m, tr, tg, tb);
     usePalette = 0;
     ovl = keepOvl; ovlRef = keepRef; ovlW = keepW; fadeW = keepFade;
+}
+
+/* the red enemy (palette 1) and a teal guest player (palette 2): same mesh, same overlays, different colours */
+void skelDrawEnemy(const SkelMix *m, int tr, int tg, int tb, const SkelPose *pose, int refFrame, int weight) {
+    skelDrawActor(m, tr, tg, tb, 1, pose, refFrame, weight);
+}
+
+void skelDrawGuest(const SkelMix *m, int tr, int tg, int tb, const SkelPose *pose, int refFrame, int weight) {
+    skelDrawActor(m, tr, tg, tb, 2, pose, refFrame, weight);
 }

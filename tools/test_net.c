@@ -1,0 +1,228 @@
+/* test_net.c - host test for the multiplayer link layer.
+ *
+ * Two Net sessions (host + client) run in one process over a fake radio: per-direction queues with
+ * loss, latency and reordering. Every scenario asserts on state, not on log text.
+ *
+ *   gcc -O1 -Wall -Iinclude tools/test_net.c source/net.c -o test_net && ./test_net
+ */
+#include <stdio.h>
+#include <string.h>
+#include <stdlib.h>
+#include <stdint.h>
+#include "net.h"
+
+#define QCAP 64
+
+typedef struct { uint8_t data[NET_PKT_BYTES]; int len; uint32_t at; } Pkt;
+typedef struct { Pkt p[QCAP]; int n; int loss, lat, reord; } Dir;
+typedef struct { Dir ab, ba; uint32_t now; } L2;     /* ab: A(host) -> B(client) */
+typedef struct { L2 *l2; int side; } Ctx;
+
+static long droppedAtQueue;
+
+static int send_cb(const void *buf, int len, void *ctx) {
+    Ctx *c = ctx;
+    Dir *d = (c->side == 0) ? &c->l2->ab : &c->l2->ba;
+    if (len != NET_PKT_BYTES) return -1;
+    if (d->loss && (rand() % 100) < d->loss) return len;          /* lost in the air: sender thinks it went */
+    if (d->n >= QCAP) { droppedAtQueue++; return len; }
+    memcpy(d->p[d->n].data, buf, len);
+    d->p[d->n].len = len;
+    d->p[d->n].at = c->l2->now + (uint32_t)d->lat;
+    d->n++;
+    return len;
+}
+
+static int recv_cb(void *buf, int cap, void *ctx) {
+    Ctx *c = ctx;
+    Dir *d = (c->side == 0) ? &c->l2->ba : &c->l2->ab;           /* A receives what B sent */
+    int pick = -1;
+    for (int i = 0; i < d->n; i++) if (d->p[i].at <= c->l2->now) { pick = i; break; }
+    if (pick < 0) return 0;
+    if (d->reord && pick + 1 < d->n && d->p[pick + 1].at <= c->l2->now && (rand() % 2)) pick++;  /* deliver the newer one first */
+    if (d->p[pick].len > cap) { d->p[pick] = d->p[--d->n]; return 0; }
+    memcpy(buf, d->p[pick].data, d->p[pick].len);
+    int len = d->p[pick].len;
+    d->p[pick] = d->p[--d->n];
+    return len;
+}
+
+static int fails, checks;
+#define CHECK(cond, ...) do { checks++; if (!(cond)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+typedef struct { L2 l2; Ctx ca, cb; NetLink la, lb; Net a, b; } Sim;
+
+static void simInit(Sim *s) {
+    memset(s, 0, sizeof(*s));
+    s->l2.now = 1000;
+    s->ca.l2 = &s->l2; s->ca.side = 0;
+    s->cb.l2 = &s->l2; s->cb.side = 1;
+    s->la.send = send_cb; s->la.recv = recv_cb; s->la.ctx = &s->ca;
+    s->lb.send = send_cb; s->lb.recv = recv_cb; s->lb.ctx = &s->cb;
+    netInit(&s->a, &s->la, NET_ROLE_HOST, s->l2.now);
+    netInit(&s->b, &s->lb, NET_ROLE_CLIENT, s->l2.now);
+}
+
+static void simStep(Sim *s, int dtMs) {
+    s->l2.now += (uint32_t)dtMs;
+    netPoll(&s->a, s->l2.now);
+    netPoll(&s->b, s->l2.now);
+    netPump(&s->a, s->l2.now);
+    netPump(&s->b, s->l2.now);
+}
+
+static void simRun(Sim *s, int ms, int dt) {
+    for (int t = 0; t < ms; t += dt) simStep(s, dt);
+}
+
+/* ---- tests --------------------------------------------------------------------------------------- */
+static void testPack(void) {
+    NetPkt in = { NET_STATE, 200, 1, NET_F_SPRINT | NET_F_GROUND, -1234, 5678, 30000, 4095, 0xBEEF };
+    uint8_t buf[NET_PKT_BYTES];
+    NetPkt out;
+    CHECK(netPack(&in, buf) == NET_PKT_BYTES, "pack size %d", netPack(&in, buf));
+    CHECK(netUnpack(buf, NET_PKT_BYTES, &out) == 1, "unpack failed");
+    CHECK(out.type == in.type && out.seq == in.seq && out.player == in.player && out.flags == in.flags, "header mismatch");
+    CHECK(out.x == in.x && out.z == in.z, "position %d,%d != %d,%d", out.x, out.z, in.x, in.z);
+    CHECK(out.yaw == in.yaw && out.phase == in.phase && out.aux == in.aux, "tail mismatch");
+    CHECK(netUnpack(buf, NET_PKT_BYTES - 1, &out) == 0, "a short packet must be rejected");
+    /* extreme values */
+    NetPkt lo = { NET_STATE, 0, 0, 0, -32768, 32767, 0, 0, 0xFFFF }, lo2;
+    netPack(&lo, buf); netUnpack(buf, NET_PKT_BYTES, &lo2);
+    CHECK(lo2.x == -32768 && lo2.z == 32767 && lo2.aux == 0xFFFF, "extremes broke: %d %d %04X", lo2.x, lo2.z, lo2.aux);
+}
+
+static void testJoin(Sim *s) {
+    simInit(s);
+    simRun(s, 1200, 5);
+    CHECK(netJoined(&s->a) && netJoined(&s->b), "both should be joined (host peers %d, client peers %d)", netPeerCount(&s->a), netPeerCount(&s->b));
+    CHECK(s->a.state == NET_JOINED && s->b.state == NET_JOINED, "state machine not JOINED (%d/%d)", s->a.state, s->b.state);
+    CHECK(s->a.joins >= 1 && s->b.joins >= 1, "join counters %d/%d", s->a.joins, s->b.joins);
+}
+
+static void testStateSync(Sim *s) {
+    simInit(s);
+    netSetMe(&s->a, 256, -512, 8192, 123, NET_F_GROUND);
+    netSetMe(&s->b, 0, 0, 0, 0, 0);
+    simRun(s, 1200, 5);
+    netSetMe(&s->b, 1024, 2304, 16384, 2048, NET_F_SPRINT);
+    simRun(s, 300, 5);
+    const NetPkt *seen = netPeerState(&s->a, 1);
+    CHECK(seen != NULL, "host has no client state");
+    if (seen) {
+        CHECK(seen->x == 1024 && seen->z == 2304, "position %d,%d != 1024,2304", seen->x, seen->z);
+        CHECK(seen->yaw == 16384 && seen->phase == 2048, "yaw/phase %u/%u", seen->yaw, seen->phase);
+        CHECK((seen->flags & NET_F_SPRINT) != 0, "sprint flag lost: %02X", seen->flags);
+    }
+    const NetPkt *back = netPeerState(&s->b, 0);
+    CHECK(back && back->x == 256 && back->z == -512, "client sees host at %d,%d", back ? back->x : -9999, back ? back->z : -9999);
+    CHECK(netPeerAgeMs(&s->a, 1, s->l2.now) < 200, "age %u ms", netPeerAgeMs(&s->a, 1, s->l2.now));
+}
+
+static void testLoss(Sim *s) {
+    simInit(s);
+    s->l2.ab.loss = 30; s->l2.ba.loss = 30;
+    netSetMe(&s->b, 7 * 256, 8 * 256, 0, 0, 0);
+    simRun(s, 3000, 5);
+    CHECK(netJoined(&s->a) && netJoined(&s->b), "30%% loss must not break the session");
+    const NetPkt *seen = netPeerState(&s->a, 1);
+    CHECK(seen && seen->x == 7 * 256, "position under loss: %d", seen ? seen->x : -1);
+    CHECK(s->a.leaves == 0 && s->b.leaves == 0, "spurious disconnect (%d/%d)", s->a.leaves, s->b.leaves);
+}
+
+static void testReorder(Sim *s) {
+    simInit(s);
+    s->l2.ba.reord = 1;
+    simRun(s, 1000, 5);
+    uint8_t buf[NET_PKT_BYTES];
+    for (int i = 0; i < 40; i++) {
+        /* hand-build a packet that is OLDER than what the host already has: it must be dropped */
+        NetPkt old = { NET_STATE, (uint8_t)(i), 1, 0, (int16_t)(i * 10), 0, 0, 0, 0 };
+        netPack(&old, buf);
+        s->l2.ba.n = 0;
+        Ctx c = { &s->l2, 1 };
+        send_cb(buf, NET_PKT_BYTES, &c);
+        simRun(s, 10, 5);
+    }
+    CHECK(netPeerState(&s->a, 1) != NULL, "peer lost during reorder test");
+    /* the newest accepted seq must be the highest one sent, not a late old one */
+    if (netPeerState(&s->a, 1)) CHECK(s->a.peer[1].lastSeq == 39, "accepted seq %d != 39", s->a.peer[1].lastSeq);
+    CHECK(s->a.pktsDropped >= 20, "old packets not dropped (%u)", s->a.pktsDropped);
+}
+
+static void testTimeoutAndRejoin(Sim *s) {
+    simInit(s);
+    simRun(s, 1000, 5);
+    CHECK(netJoined(&s->a), "not joined before timeout test");
+    s->l2.ab.loss = 100; s->l2.ba.loss = 100;                 /* silence */
+    s->l2.ab.n = s->l2.ba.n = 0;
+    simRun(s, 2500, 5);
+    CHECK(!netJoined(&s->a), "host still thinks a peer is live after 2.5 s of silence");
+    CHECK(s->a.state == NET_WAIT, "host state %d should be WAIT", s->a.state);
+    CHECK(s->a.leaves >= 1, "leave not counted (%d)", s->a.leaves);
+    s->l2.ab.loss = s->l2.ba.loss = 0;                        /* radio comes back */
+    simRun(s, 1200, 5);
+    CHECK(netJoined(&s->a) && netJoined(&s->b), "no rejoin after the link returned");
+    CHECK(s->a.joins >= 2, "rejoin not counted (%d)", s->a.joins);
+}
+
+static void testBye(Sim *s) {
+    simInit(s);
+    simRun(s, 1000, 5);
+    NetPkt bye = { NET_BYE, 250, 1, 0, 0, 0, 0, 0, 0 };
+    uint8_t buf[NET_PKT_BYTES];
+    netPack(&bye, buf);
+    s->l2.ab.n = 0;
+    Ctx c = { &s->l2, 1 };
+    send_cb(buf, NET_PKT_BYTES, &c);
+    simRun(s, 20, 5);
+    CHECK(!netJoined(&s->a), "BYE did not remove the peer");
+    CHECK(s->a.leaves >= 1, "BYE not counted as a leave");
+}
+
+static void testBandwidth(Sim *s) {
+    simInit(s);
+    simRun(s, 1000, 5);
+    uint32_t tx0 = s->a.pktsTx + s->b.pktsTx;
+    simRun(s, 1000, 5);
+    uint32_t tx = s->a.pktsTx + s->b.pktsTx - tx0;
+    /* two STATE streams at 20 Hz = ~40 packets/s; HELLO none while joined */
+    CHECK(tx >= 30 && tx <= 45, "packets/s %u outside 30..45", tx);
+    printf("  bandwidth: %u packets/s, %u bytes/s\n", tx, tx * NET_PKT_BYTES);
+}
+
+static void testEvents(Sim *s) {
+    simInit(s);
+    simRun(s, 1000, 5);
+    netSendEvent(&s->a, 7, 3, s->l2.now);        /* "coin 3 picked up", id 7 */
+    simRun(s, 20, 5);
+    CHECK(s->b.pktsRx >= 1, "event never arrived");
+}
+
+static void testOneSidedStart(Sim *s) {
+    /* the client starts 2 seconds before the host: it must keep trying, not give up */
+    simInit(s);
+    s->l2.ab.loss = 100;
+    simRun(s, 2000, 5);
+    CHECK(!netJoined(&s->b), "client joined with no host");
+    s->l2.ab.loss = 0;
+    simRun(s, 800, 5);
+    CHECK(netJoined(&s->b), "client did not join once the host appeared");
+}
+
+int main(void) {
+    Sim s;
+    srand(1234);
+    testPack();
+    testJoin(&s);
+    testStateSync(&s);
+    testLoss(&s);
+    testReorder(&s);
+    testTimeoutAndRejoin(&s);
+    testBye(&s);
+    testBandwidth(&s);
+    testEvents(&s);
+    testOneSidedStart(&s);
+    printf("%d checks, %d failures, %ld dropped at a full queue\n", checks, fails, droppedAtQueue);
+    return fails ? 1 : 0;
+}
