@@ -362,3 +362,19 @@ being used; the latch survives standing still until you have moved with it, and 
 * `SkelMix` holds 4 samples now (walk, run, idle, air).
 * Measured: 60 frames of walking cover 1.8 units, of sprinting 3.0 (ramp included). Collision fuzz with half the random walks
   sprinting: 0 bad frames in 57,300.
+
+## Triangle budget: the 598-triangle bake
+The character was 1,874 triangles, which costs ~5 ms a frame including the GPU vertex submit. The budget now is ~600, and the
+mesh is **598 triangles**: skull 199, arms 64 each, ribs 70, legs 54 each.
+
+* **How it is made**: not uniform decimation. `glb2ds.py` takes `--swatch-scale` and `--mesh-scale` (a per-swatch grid scale and
+  a per-mesh multiplier), and `scripts/bake_character.sh` fits them per part: a random search on the per-part triangle budgets,
+  then the scales that hit them. The fitted values are the script's defaults (`SKEL_TARGET 540`, `SKEL_LEG_SIDES 5`, and the
+  `SKEL_SWATCH` / `SKEL_MESH` strings). The skull gets the largest share and the legs the smallest, because the head is what you
+  read from the camera. The original 1,874-triangle recipe is one line in the script:
+  `SKEL_TARGET=1790 SKEL_LEG_SIDES=8 SKEL_SWATCH= SKEL_MESH= bash scripts/bake_character.sh`.
+* **Why 300-400 was rejected**: at ~395 the hands and the rib cage lost their shape; 598 keeps them. The user judged close-up
+  renders before it was baked in.
+* **What the bake regenerates**: the clip frame count and `SKEL_CLIP_*` indices (`skeleton_data.h`). The hand matrix and the crate
+  still align (same bone, same clip), and back-face culling still works because the bake re-orients the winding.
+* **Measured**: player `plr 1.7 ms` (build + submit) against ~5 ms before; both scenes still 60 fps.

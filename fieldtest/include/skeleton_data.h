@@ -2,11 +2,11 @@
 #ifndef SKELETON_DATA_H
 #define SKELETON_DATA_H
 
-#define SKEL_VERT_COUNT   1103
+#define SKEL_VERT_COUNT   418
 #define SKEL_FRAME_COUNT  95
-#define SKEL_TRIS         1874
+#define SKEL_TRIS         598
 #define SKEL_MESH_COUNT   9
-#define SKEL_HEIGHT       2.2220f
+#define SKEL_HEIGHT       2.1767f
 #define SKEL_STRIDE       0.7841f     /* world units travelled per cycle */
 #define SKEL_CLIP_SECONDS 1.0667f
 
@@ -47,15 +47,15 @@ typedef struct {
 } SkelMeshInfo;
 
 static const SkelMeshInfo skelMeshes[SKEL_MESH_COUNT] = {
-    {"Skeleton_Rogue_ArmLeft", 0, 128, 0, 0},
-    {"Skeleton_Rogue_ArmRight", 1, 132, 0, 0},
-    {"Skeleton_Rogue_Body", 2, 123, 0, 0},
-    {"Skeleton_Rogue_Eyes", 3, 4, 0, 1},
-    {"Skeleton_Rogue_Head", 4, 131, 0, 0},
-    {"Skeleton_Rogue_Jaw", 5, 54, 0, 0},
-    {"Skeleton_Rogue_LegLeft", 6, 65, 0, 0},
-    {"Skeleton_Rogue_LegRight", 7, 63, 0, 0},
-    {"Skeleton_Rogue_LegBones", 8, 50, 0, 0},
+    {"Skeleton_Rogue_ArmLeft", 0, 33, 0, 0},
+    {"Skeleton_Rogue_ArmRight", 1, 34, 0, 0},
+    {"Skeleton_Rogue_Body", 2, 53, 0, 0},
+    {"Skeleton_Rogue_Eyes", 3, 8, 0, 1},
+    {"Skeleton_Rogue_Head", 4, 72, 0, 0},
+    {"Skeleton_Rogue_Jaw", 5, 7, 0, 0},
+    {"Skeleton_Rogue_LegLeft", 6, 24, 0, 0},
+    {"Skeleton_Rogue_LegRight", 7, 20, 0, 0},
+    {"Skeleton_Rogue_LegBones", 8, 29, 0, 0},
 };
 
 /* v16 fixed point: 1.0 == 4096 */

@@ -191,3 +191,47 @@ Angles: 0 = +x, 8192 = +z, 16384 = -x, 24576 = -z.
 * **Checks**: 200 alternating loads ended with 240 KB / 48 KB resident and fully textured scenes (a leak would have failed an upload);
   collision fuzz 0 bad in ~150,000 frames in each scene (and 134,580 after the gateway moved), the old-rule mutant 166 and 184 bad; a coin-persistence round trip; fade frames photographed.
 * **Bug found on the way**: `glEnable(GL_TEXTURE_2D)` was inside `npcInit()`; a scene without the girl drew every textured polygon flat white.
+
+## The enemy: a red skeleton that cannot walk through walls
+The enemy is the player's mesh in a red palette (built once at start-up from the per-vertex colours: luminance -> red of the
+same brightness, the dark skull against the light limbs survives; glowing eyes become hot yellow-orange). It is drawn with
+`skelDrawEnemy`, which saves and restores the player's throw overlay and fade, so the enemy can swing the same throw clip
+(`SKEL_CLIP_THROW`, relative to `SKEL_CLIP_THROWREF`, weighted in over `THROW_RAMP`) without disturbing the player.
+
+**It has a body.** `ENEMY_R 0.28`, `ENEMY_H 1.4`: it cannot enter any solid taller than a step (`STEP_UP`) and it is tested
+against the real boxes, not only the grid. A box it can step over, or one above its head (the gateway lintel), does not count.
+
+**Movement is axis by axis**, so it slides along a wall. The slide rule: if the diagonal is blocked but one axis is free, the
+free axis gets the WHOLE step in the direction wanted (capped at the step it asked for). Without that, a heading almost along
+a wall slides at a crawl and it stands pinned against a post corner; that exact bug showed up walking to the meadow gateway,
+enemy at (0.42, 6.45) against the right post at x 0.95 +- 0.25, steering at (0.25, 9.75), moving 0.0003 per frame.
+
+**Three layers, cheapest first** (`enemyAlive`):
+1. line of sight clear on the nav grid -> walk straight at you; no search at all (the common case);
+2. otherwise follow an A* path (`source/nav.c`, header `include/nav.h`): a plain-C, fixed-point 64 x 74 grid of 0.5-unit cells
+   (`NAV_X0 -26`, `NAV_Z0 -18.5`), built from the solids in `enemyBuildNav` and inflated by the enemy's radius. The search is
+   **spread over frames** (`NAV_BUDGET` 100 cells), redone every `ENEMY_REPATH` 45 frames. The path is **string-pulled**: it walks
+   at the farthest path cell it can see, so it cuts corners instead of tracing the grid. The door is blocked as shut (only you can open it).
+3. the real movement is always tested against the real boxes, so a stale or slightly wrong grid can never put it inside a wall;
+   if something moved onto it (the door), `navNearestFree` pushes it out.
+
+**Attack** reuses the throw swing; the hit lands on `THROW_RELEASE_FRAME` if you are within `ENEMY_REACH` 1.15 and within 0.9 of its
+height, 1 heart and knockback, `invuln` 70 frames, cooldown 40 frames after the swing. Death: topples backwards over 22 frames and lies there
+for the rest of `edieTimer`, drops a coin, respawns at its home after 900 frames if you are more than 5 units away.
+
+**Cost** (598-triangle skeleton, circle-sprint run, same camera): player alone `plr 1.7 ms` (was ~5 ms with the 1,874-triangle
+mesh); with the enemy also on screen and chasing, polygons 497 -> 331? no: 331 without the enemy, 497 with, `plr` still 1.7 ms,
+worst frame 6.9 ms either way. The second skinned character fits in a 60 fps frame.
+
+**Tests**
+* `tools/test_nav.c` builds on the host (`gcc -O1 -Ifieldtest/include tools/test_nav.c fieldtest/source/nav.c -o t && ./t`):
+  2,400 random searches against a brute-force Dijkstra - optimal cost every time, no invalid path, same result at search budgets
+  1/7/64/unlimited, unreachable cases all reported unreachable, `navBlockRect` and `navLos` checked against their definitions.
+  A heuristic multiplied by 3 makes it report 1,708 wrong paths, so the test does catch a broken search.
+* `SCRIPT_EFUZZ` (frozen-frame build): drops the enemy and a target on random free nav cells, `ENEMY_SPEED * 2.5`, aggro
+  everywhere, damage off; checks every step with the PLAYER's collision test (a separate implementation, smaller radius - if it
+  overlaps by that much the enemy is really inside a wall). Results: **0 frames inside a solid in 77,000 steps**, 81 targets reached,
+  1 timed out (that timeout was the sliding bug above). Mutants: old straight-line walking, and collision without any pathfinding.
+* Frozen frames: the wall-detour route (enemy starts east of a 3.4-long wall, player west of it) and the gateway walk-through
+  (enemy at (0.4, 5.2), player at (0.7, 10.1) beyond the gap). Both photographed frame by frame; the enemy goes round the wall
+  and through the gateway.

@@ -28,6 +28,7 @@
 #include "grass.h"
 #include "tree.h"
 #include "texstat.h"
+#include "nav.h"
 #include "gait.h"
 
 /* ---- tuning ------------------------------------------------------------------*/
@@ -314,6 +315,11 @@ static float px, py, pz, vy;
 static int yawI, grounded, hp = MAX_HP, invuln;
 static int standBox = -1;       /* the box we stood on at the end of last frame (-1: none) */
 static int faceTarget;          /* where the character is turning to; persists so a turn finishes */
+#ifdef SCRIPT_EFUZZ
+static long efzSteps, efzBad, efzReach, efzTimeout, efzUnreach; static int efzTargetT = 1 << 20;
+static float efzTX, efzTZ, efzTEX, efzTEZ; static int efzTHave, efzTI, efzTN, efzTSearch, efzTAggro, efzTAt, efzTAtk, efzTLos, efzTHit;
+static float efzBadX, efzBadZ, efzBadEy, efzBoxX, efzBoxZ, efzBoxW, efzBoxD, efzBoxTop, efzBoxH; static int efzBadBox = -1, efzBadAt, efzBadEH, efzBadEstate;     /* enemy fuzz results, shown on the HUD */
+#endif
 #ifdef SCRIPT_FUZZ
 static long fuzzFrames, fuzzBad;     /* collision fuzz results, shown on the HUD */
 #endif
@@ -324,7 +330,7 @@ static int gameFps;            /* measured game frames per second, see fpsTick()
    profMark(k) charges the time since the previous mark to stage k. Published every 64 frames as
    the average (and the worst whole frame) in tenths of a millisecond. 16.7 ms is one frame. */
 static u32 fpsTicks(void);
-enum { PF_UPD, PF_CAM, PF_WORLD, PF_OTHER, PF_PLAYER, PF_FLUSH, PF_HUD, PF_N };
+enum { PF_UPD, PF_CAM, PF_WORLD, PF_OTHER, PF_PLAYER, PF_FLUSH, PF_HUD, PF_EN, PF_N };
 extern u32 skelProfBuild, skelProfSubmit;                 /* skeleton.c: the player's pose blend and vertex submit */
 static u32 profAcc[PF_N], profShow[PF_N], profLast, profFrame, profWorst, profWorstShow, profBuildShow, profSubShow;
 static int profCount;
@@ -991,36 +997,230 @@ static void updateCoins(void) {
     }
 }
 
-/* ---- enemy -------------------------------------------------------------------*/
-static void updateEnemy(void) {
-    if (estate == 0) {
-        float d = dist2(px, pz, ex, ez);
-        if (d < 10.0f) {                     /* aggro when you get close */
-            float dx = px - ex, dz = pz - ez;
-            float nx2 = dx, nz2 = dz;
-            /* normalise without libm */
-            float m = (dx < 0 ? -dx : dx);
-            if ((dz < 0 ? -dz : dz) > m) m = (dz < 0 ? -dz : dz);
-            if (m > 0.0001f) { nx2 /= m; nz2 /= m; }
-            if (dist2(px, pz, ex, ez) > 0.62f * 0.62f) {   /* stop, don't overlap */
-                ex += nx2 * 0.012f;
-                ez += nz2 * 0.012f;
-            }
-            if (dist2(px, pz, ex, ez) < 0.85f * 0.85f && eatkCool == 0 && !invuln) {
-                hp--; invuln = 70; eatkCool = 100;
-                float kb = 0.10f;
-                pushPlayer(nx2 * kb, nz2 * kb);
+/* ---- enemy -------------------------------------------------------------------
+   A red copy of the player's skeleton. It chases you, but now it has a body: it cannot enter any solid taller than a
+   step, it slides along walls, and when a wall is between you it plans a route round it.
+
+   Three layers, cheapest first:
+     1. line of sight on the navigation grid clear -> walk straight at you (the common case, no search at all);
+     2. otherwise follow an A* path (nav.c) over a 0.5-unit grid built from the solids, inflated by its radius. The search
+        is spread over frames (NAV_BUDGET cells each), is redone every 45 frames, and the path is "string-pulled": it walks
+        at the farthest path cell it can see, so it cuts corners instead of tracing the grid;
+     3. whatever the grid says, the real movement is tested against the real boxes (axis by axis, so it slides), so the
+        grid can be wrong by a little without the enemy ever standing inside a wall. */
+#define ENEMY_R       0.28f
+#define ENEMY_H       1.4f
+#define ENEMY_SPEED   0.020f           /* 1.2 units/s: slower than your walk (1.8), much slower than your sprint (3.0) */
+#define ENEMY_AGGRO   5.5f             /* notices you inside this ... */
+#define ENEMY_LEASH   9.0f             /* ... and gives up beyond this */
+#define ENEMY_TURN    700              /* DS angle units per frame (~460 deg/s) */
+#define ENEMY_REACH   1.15f            /* starts a swing inside this */
+#define NAV_PAD       0.06f
+#define NAV_BUDGET    100              /* A* cells expanded per frame */
+#define ENEMY_REPATH  45               /* frames between route updates */
+static int eyaw = 24576, eMove, eAtkT, eAggro, eHavePath, eSearching, ePathI, eRepathT, eStuckT;
+static float eWalkPh, eAnchX, eAnchZ;
+static int eNear[MAX_BOX], eNearN;
+static int eLastExp;                   /* cells the last search expanded (HUD) */
+static float eDbgTX, eDbgTZ, eDbgRX, eDbgRZ, eDbgAX, eDbgAZ; static int eDbgMode, eDbgErr, eDbgTurnOnly;   /* where he is steering, and how: 0 idle, 1 straight, 2 path, 3 no path yet */
+#ifdef SCRIPT_EFUZZ
+static float eSpeed = ENEMY_SPEED * 2.5f;       /* the fuzzer is about collision and routing, not pace */
+#else
+#define eSpeed ENEMY_SPEED
+#endif
+
+/* the grid: every solid that is taller than a step and starts below head height, grown by the enemy's radius */
+static void enemyBuildNav(void) {
+    navClear();
+    const s32 pad = q8(ENEMY_R + NAV_PAD);
+    for (int i = 0; i < nbox; i++) {
+        const Box *b = &boxes[i];
+        if (b->topY <= STEP_UP + EPS) continue;                       /* floor-level: walkable */
+        if (b->topY - b->h >= ENEMY_H) continue;                      /* overhead (a lintel): he walks under it */
+        float cx = b->cx, cz = b->cz, hw = b->w * 0.5f, hd = b->d * 0.5f;
+        if (b->flags & BF_DOOR) { cx = DOOR_X; cz = DOOR_HZ + DOOR_LEN * 0.5f; hw = DOOR_THICK * 0.5f; hd = DOOR_LEN * 0.5f; }   /* the door as shut: he cannot open it */
+        navBlockRect(q8(cx - hw) - pad, q8(cz - hd) - pad, q8(cx + hw) + pad, q8(cz + hd) + pad);
+    }
+}
+
+static void enemyBuildNear(void) {
+    eNearN = 0;
+    const s32 X = q8(ex), Z = q8(ez), R = 2 * 256;
+    for (int i = 0; i < nbox; i++) {
+        const BoxFx *f = &bfx[i];
+        s32 dx = X - f->cx; if (dx < 0) dx = -dx;
+        s32 dz = Z - f->cz; if (dz < 0) dz = -dz;
+        if (dx - f->hw < R && dz - f->hd < R) eNear[eNearN++] = i;
+    }
+}
+
+/* would a body of the enemy's size at (x, z) overlap a solid? A box he can step over, or one above his head, does not count. */
+static int enemyHits(float x, float z) {
+    for (int k = 0; k < eNearN; k++) {
+        const Box *b = &boxes[eNear[k]];
+        if (b->topY - EPS <= ey + STEP_UP) continue;
+        if (b->topY - b->h >= ey + ENEMY_H - EPS) continue;
+        if (x + ENEMY_R > b->cx - b->w * 0.5f && x - ENEMY_R < b->cx + b->w * 0.5f &&
+            z + ENEMY_R > b->cz - b->d * 0.5f && z - ENEMY_R < b->cz + b->d * 0.5f) return 1;
+    }
+    return 0;
+}
+
+static int enemyBlocker(float x, float z) {                  /* debug: which box would stop a body at (x, z)? -1 = none */
+    for (int k = 0; k < eNearN; k++) {
+        const Box *b = &boxes[eNear[k]];
+        if (b->topY - EPS <= ey + STEP_UP) continue;
+        if (b->topY - b->h >= ey + ENEMY_H - EPS) continue;
+        if (x + ENEMY_R > b->cx - b->w * 0.5f && x - ENEMY_R < b->cx + b->w * 0.5f &&
+            z + ENEMY_R > b->cz - b->d * 0.5f && z - ENEMY_R < b->cz + b->d * 0.5f) return eNear[k];
+    }
+    return -1;
+}
+
+/* one move, each axis on its own so he slides along a wall; returns how far he actually got (0 = blocked) */
+static float enemyMoveBy(float dx, float dz) {
+    float ox = ex, oz = ez; eDbgRX = dx; eDbgRZ = dz;
+#ifdef SCRIPT_EMUTANT                  /* test: the OLD enemy, straight through everything */
+    ex += dx; ez += dz;
+#else
+    if (!enemyHits(ex + dx, ez + dz)) { ex += dx; ez += dz; }
+    else {
+        /* blocked: slide. The axis that is still free gets the WHOLE step (a heading that is almost along a wall would otherwise
+           slide at a crawl, and he would stand pinned against a post corner), in the direction he wanted to go. */
+        float sp = (dx < 0 ? -dx : dx) + (dz < 0 ? -dz : dz);
+        float sx = dx < 0 ? -sp : (dx > 0 ? sp : 0.0f), sz = dz < 0 ? -sp : (dz > 0 ? sp : 0.0f);
+        int bx = enemyHits(ex + dx, ez), bz = enemyHits(ex, ez + dz);
+        if (!bx && bz)      { if (sx != 0.0f && !enemyHits(ex + sx, ez)) ex += sx; else if (!enemyHits(ex + dx, ez)) ex += dx; }
+        else if (bx && !bz) { if (sz != 0.0f && !enemyHits(ex, ez + sz)) ez += sz; else if (!enemyHits(ex, ez + dz)) ez += dz; }
+        else if (!bx && !bz) { ex += dx; if (!enemyHits(ex, ez + dz)) ez += dz; }       /* only the diagonal was blocked (a corner) */
+        else {                                                                         /* both single axes blocked: full step along either */
+            if (sx != 0.0f && !enemyHits(ex + sx, ez)) ex += sx;
+            else if (sz != 0.0f && !enemyHits(ex, ez + sz)) ez += sz;
+        }
+    }
+#endif
+    float mx = ex - ox, mz = ez - oz; eDbgAX = mx; eDbgAZ = mz;
+    return (mx < 0 ? -mx : mx) + (mz < 0 ? -mz : mz);
+}
+
+static float fsqrt(float v) { return v <= 0.0f ? 0.0f : (float)sqrtf32(floattof32(v)) / 4096.0f; }
+
+static void enemyStartSearch(void) {
+    int sx, sz, gx, gz;
+    navCellOf(q8(ex), q8(ez), &sx, &sz);
+    if (navBlockedAt(q8(ex), q8(ez)) && !navNearestFree(q8(ex), q8(ez), 4, &sx, &sz)) { eHavePath = 0; eSearching = 0; return; }
+    navCellOf(q8(px), q8(pz), &gx, &gz);
+    if (navBlockedAt(q8(px), q8(pz)) && !navNearestFree(q8(px), q8(pz), 8, &gx, &gz)) { eHavePath = 0; eSearching = 0; return; }   /* you are on a hill or ledge: aim for the foot of it */
+    navStart(sx, sz, gx, gz);
+    eSearching = 1;
+}
+
+static void enemyAlive(void) {
+    float dxp = px - ex, dzp = pz - ez, d2 = dxp * dxp + dzp * dzp;
+#ifdef SCRIPT_EFUZZ
+    const float aggroR = 1000.0f;
+#else
+    const float aggroR = eAggro ? ENEMY_LEASH : ENEMY_AGGRO;
+#endif
+    eAggro = d2 < aggroR * aggroR;
+    float dist = fsqrt(d2), moved = 0.0f;
+    enemyBuildNear();
+#ifndef SCRIPT_EMUTANT
+    if (enemyHits(ex, ez)) {                                                 /* something moved onto him (the door): step out */
+        int cx, cz; int32_t fx, fz;
+        if (navNearestFree(q8(ex), q8(ez), 4, &cx, &cz)) { navCellCentre(cx, cz, &fx, &fz); ex = (float)fx / 256.0f; ez = (float)fz / 256.0f; }
+    }
+#endif
+
+    if (eAtkT) {                                                             /* mid-swing: stand and face you */
+        eyaw = angleOf(dxp, dzp);
+        if (++eAtkT == THROW_RELEASE_FRAME) {
+            float ady = py - ey; if (ady < 0) ady = -ady;
+#ifndef SCRIPT_EFUZZ
+            if (dist < ENEMY_REACH + 0.15f && ady < 0.9f && !invuln) {
+                hp--; invuln = 70;
+                float inv = dist > 0.001f ? 1.0f / dist : 0.0f;
+                pushPlayer(dxp * inv * 0.10f, dzp * inv * 0.10f);
                 if (hp <= 0) { respawn(); say("he got you. try again.", 120); }
                 else say("that hurt.", 60);
             }
+#endif
         }
-        if (eatkCool) eatkCool--;
+        if (eAtkT >= THROW_FRAMES) { eAtkT = 0; eatkCool = 40; }
+    } else if (eAggro) {
+        float ady = py - ey; if (ady < 0) ady = -ady;
+        if (dist < ENEMY_REACH && ady < 0.9f && eatkCool == 0) { eAtkT = 1; eyaw = angleOf(dxp, dzp); }
+        else if (dist > 0.62f) {
+            float tx = px, tz = pz;                                          /* where to walk: straight at you ... */
+#ifndef SCRIPT_EMUTANT
+#ifndef SCRIPT_ENOPATH
+            if (!navLos(q8(ex), q8(ez), q8(px), q8(pz))) {                   /* ... unless something is in the way */
+                if (eSearching) {
+                    int r = navStep(NAV_BUDGET);
+                    if (r == 1) { eHavePath = 1; ePathI = 0; eSearching = 0; eLastExp = navExpanded(); }
+                    else if (r == 2) { eHavePath = 0; eSearching = 0; eLastExp = navExpanded(); }
+                }
+                if (!eSearching && (eRepathT <= 0 || !eHavePath)) { enemyStartSearch(); eRepathT = ENEMY_REPATH; }
+                eRepathT--;
+                if (eHavePath) {
+                    int n = navPathLen(), best = ePathI;
+                    for (int k = ePathI; k < n && k <= ePathI + 10; k++) {   /* string-pull: the farthest path cell he can see */
+                        int cx, cz; int32_t wx, wz;
+                        navPathCell(k, &cx, &cz); navCellCentre(cx, cz, &wx, &wz);
+                        if (navLos(q8(ex), q8(ez), wx, wz)) best = k;
+                    }
+                    ePathI = best;
+                    int cx, cz; int32_t wx, wz;
+                    navPathCell(ePathI, &cx, &cz); navCellCentre(cx, cz, &wx, &wz);
+                    tx = (float)wx / 256.0f; tz = (float)wz / 256.0f;
+                    float ax = tx - ex, az = tz - ez;
+                    if (ePathI < n - 1 && ax * ax + az * az < 0.30f * 0.30f) ePathI++;   /* reached it: on to the next */
+                }
+            } else { eHavePath = 0; eRepathT = 0; }
+#endif
+#endif
+            eDbgTX = tx; eDbgTZ = tz; eDbgMode = eHavePath ? 2 : (navLos(q8(ex), q8(ez), q8(px), q8(pz)) ? 1 : 3);
+            float dx = tx - ex, dz = tz - ez, dl = fsqrt(dx * dx + dz * dz);
+            if (dl > 0.001f) {
+                int want = angleOf(dx, dz);
+                int err = ((want - eyaw + 16384) & 32767) - 16384;
+                eDbgErr = err; eDbgTurnOnly = 1;
+                int step = err > ENEMY_TURN ? ENEMY_TURN : (err < -ENEMY_TURN ? -ENEMY_TURN : err);
+                eyaw = (eyaw + step) & 32767;
+                if ((err < 0 ? -err : err) < 8192) {                          /* roughly facing it: walk */
+                    eDbgTurnOnly = 0;
+                    float sp = dl < eSpeed ? dl : eSpeed;
+                    moved = enemyMoveBy(dx / dl * sp, dz / dl * sp);
+                }
+            }
+        } else eyaw = angleOf(dxp, dzp);
+    }
+    if (eatkCool) eatkCool--;
+    /* if he has been trying to move and getting nowhere, throw the route away and plan again */
+    if (++eStuckT >= 40) {
+        float ax = ex - eAnchX, az = ez - eAnchZ;
+        if (eAggro && !eAtkT && dist > 0.8f && ax * ax + az * az < 0.10f * 0.10f) { eHavePath = 0; eRepathT = 0; }
+        eAnchX = ex; eAnchZ = ez; eStuckT = 0;
+    }
+    /* animation state */
+    int target = moved > 0.0f ? 4096 : 0;
+    if (eMove < target) { eMove += 600; if (eMove > target) eMove = target; }
+    else if (eMove > target) { eMove -= 600; if (eMove < target) eMove = target; }
+    if (moved > 0.0f) { eWalkPh += moved / SKEL_STRIDE_WORLD; eWalkPh -= (float)(int)eWalkPh; }
+}
+
+static void updateEnemy(void) {
+    if (estate == 0) {
+        enemyAlive();
     } else if (estate == 1) {
+        eAtkT = 0;
+        if (eMove > 0) eMove = eMove > 600 ? eMove - 600 : 0;
         if (--edieTimer <= 0) { estate = 2; erespawnT = 0; }
     } else if (estate == 2) {
         /* it comes back after a while, but not in your face: that is the coin source */
         if (++erespawnT > 900 && dist2(px, pz, ENEMY_HOME_X, ENEMY_HOME_Z) > 25.0f) {
             estate = 0; ehp = ENEMY_HP; ex = ENEMY_HOME_X; ez = ENEMY_HOME_Z; eflash = 20; eatkCool = 60;
+            eHavePath = 0; eSearching = 0; eAtkT = 0; eMove = 0; eRepathT = 0;
         }
     }
     if (eflash) eflash--;
@@ -1100,7 +1300,8 @@ static void doUse(void) {
 static void resolveAttack(void) {
     if (!inMeadow()) { attackPending = 0; return; }           /* the only enemy lives in the meadow */
     if (estate != 0) { say("nothing to fight", 50); return; }
-    if (dist2(px, pz, ex, ez) < 1.3f * 1.3f) {
+    float ady = py - ey; if (ady < 0) ady = -ady;
+    if (dist2(px, pz, ex, ez) < 1.3f * 1.3f && ady < 1.2f) {
         float fx = (float)cosLerp(yawI) / 4096.0f;
         float fz = (float)sinLerp(yawI) / 4096.0f;
         float dx = ex - px, dz = ez - pz;
@@ -1110,7 +1311,7 @@ static void resolveAttack(void) {
         if (dx * fx + dz * fz > 0.15f) {
             ehp--; eflash = 14;
             if (ehp <= 0) {
-                estate = 1; edieTimer = 30; everKilled = 1;
+                estate = 1; edieTimer = 50; everKilled = 1;
                 dropCoins(ex, ey + 0.6f, ez, 5);
                 say("it falls apart. coins!", 100);
             }
@@ -1191,15 +1392,31 @@ static void drawCharacter(float x, float y, float z, int yaw, const SkelMix *mix
    1,900 — two copies of the character halved the frame rate. */
 static void drawEnemy(void) {
     if (estate == 2) return;
-    int ph = (frame >> 1) & 31;
-    float bob = (ph < 16 ? ph : 31 - ph) * 0.006f;
-    float y = ey + 0.62f + bob;
-    int flash = eflash ? 60 : 0;
-
-    Box body = { ex, ez, 0.46f, 0.46f, y + 0.23f, 0.46f, 186 + flash, 62, 66 };
-    Box horn = { ex, ez, 0.20f, 0.20f, y + 0.62f, 0.20f, 220 + flash, 90, 80 };
-    Box eye  = { ex, ez, 0.26f, 0.08f, y + 0.10f, 0.09f, 255, 210, 150 };
-    drawBox(&body); drawBox(&horn); drawBox(&eye);
+#ifdef SCRIPT_FORCE_EATK
+    eAtkT = SCRIPT_FORCE_EATK;
+#endif
+    SkelMix m; m.n = 0;
+    int wMove = eMove, wIdle = 4096 - eMove;
+    if (wMove) skelClipPose(&m.p[m.n++], SKEL_CLIP_WALK, eWalkPh, wMove);
+    if (wIdle) skelClipPose(&m.p[m.n++], SKEL_CLIP_IDLE, (float)((frame + 21) & 63) / 64.0f, wIdle);
+    SkelPose tp; const SkelPose *op = NULL; int ow = 0;
+    if (eAtkT) {                                                   /* the swing: the same throw clip the player attacks with */
+        ow = eAtkT >= THROW_RAMP ? 4096 : (eAtkT * 4096) / THROW_RAMP;
+        skelClipPose(&tp, SKEL_CLIP_THROW, (float)eAtkT / (float)THROW_FRAMES, 4096);
+        op = &tp;
+    }
+    int tr = 256, tg = 256, tb = 256;
+    if (eflash) { tr = 520; tg = 380; tb = 380; }                  /* a hit flash: brighter */
+    glPushMatrix();
+    glTranslatef(ex, ey, ez);
+    glRotateYi((8192 - eyaw) & 32767);
+    if (estate == 1) {                                             /* dying: topple backwards, then lie there */
+        int t = 50 - edieTimer; if (t > 22) t = 22;
+        glRotateXi(-(t * 15000) / 22);
+    }
+    glScalef(SKEL_SCALE, SKEL_SCALE, SKEL_SCALE);
+    skelDrawEnemy(&m, tr, tg, tb, op, skelClips[SKEL_CLIP_THROWREF].first, ow);
+    glPopMatrix(1);
 }
 
 static void drawItem(void) {
@@ -1617,7 +1834,10 @@ static u32 hudKey(int r) {
     switch (r) {
     case 0:  return (u32)hp | ((u32)ehp << 4) | ((u32)(estate == 0) << 8);
     case 1:  return (u32)coinCount;
-    case 13: case 15: case 16: case 18: return (u32)profWorstShow * 977u + profShow[PF_UPD] + profShow[PF_WORLD] * 7u + profShow[PF_PLAYER] * 13u + profBuildShow;
+    case 13: case 15: case 16: case 18: return (u32)profWorstShow * 977u + profShow[PF_UPD] + profShow[PF_WORLD] * 7u + profShow[PF_PLAYER] * 13u + profBuildShow + profShow[PF_EN] * 31u;
+#if defined(SCRIPT_EFUZZ) || defined(SCRIPT_DEBUG_ENEMY)
+    case 7: case 8: case 9: case 12: return (u32)(frame >> 2);
+#endif
     case 4: case 5: return texBytes * 7u + (u32)scene * 131u + loadTicks;
     case 14: return (sprintBlend > 2048 || sprintLatch) ? 1u : 0u;
     case 17: promptNow = promptText(); return ((u32)(uintptr_t)promptNow) * 31u + (talkTimer ? 1u : 0u) + msgSerial * 7919u;
@@ -1626,7 +1846,7 @@ static u32 hudKey(int r) {
     case 21: return (u32)(frame >> 2);                    /* position: 15 times a second */
     case 22: return (u32)goalReached | ((u32)doorEverOpened << 1) | ((u32)(everKilled || coinCount) << 2) | ((u32)scene << 3);
     case 23: return (u32)gameFps;
-#if defined(SCRIPT_FUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM) || defined(SCRIPT_DEBUG_TRANS)
+#if defined(SCRIPT_FUZZ) || defined(SCRIPT_EFUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM) || defined(SCRIPT_DEBUG_TRANS)
     case 2: case 3: return (u32)(frame >> 2);
 #endif
     default: return 0;
@@ -1649,14 +1869,16 @@ static void hudPrint(int r) {
     case 5:  iprintf("\x1b[5;19H\x1b[37m%s ld %3dms", scene == SC_MEADOW ? "A" : "B", (int)(loadTicks * 1000u / 32728u)); break;
     case 14: iprintf(sprintBlend > 2048 || sprintLatch ? "\x1b[14;19H\x1b[32m[ Y ]\x1b[39m sprint*" : "\x1b[14;19H\x1b[35m[ Y ]\x1b[39m sprint "); break;
     case 15: iprintf("\x1b[15;1H\x1b[37mplr %d.%d bld %d.%d sub %d.%d ", T10(profShow[PF_PLAYER]), T10(profBuildShow), T10(profSubShow)); break;
-    case 16: iprintf("\x1b[16;1H\x1b[37mfl %d.%d hud %d.%d   ", T10(profShow[PF_FLUSH]), T10(profShow[PF_HUD])); break;
+    case 16: iprintf("\x1b[16;1H\x1b[37mfl %d.%d hud %d.%d en %d.%d ", T10(profShow[PF_FLUSH]), T10(profShow[PF_HUD]), T10(profShow[PF_EN])); break;
     case 17:
         iprintf("\x1b[17;1H\x1b[39m\x1b[2K");
         if (talkTimer) iprintf("\x1b[36m\"%s\"", promptNow);
         else           iprintf("%s", promptNow);
         break;
     case 18:
-#ifdef SCRIPT_FUZZ
+#if defined(SCRIPT_EFUZZ)
+        iprintf("\x1b[18;1H\x1b[33mR%ld T%ld U%ld bad %ld k%ld  ", efzReach, efzTimeout, efzUnreach, efzBad, efzSteps / 1000);
+#elif defined(SCRIPT_FUZZ)
         iprintf("\x1b[18;1H\x1b[33mfuzz %ld bad %ld   ", fuzzFrames, fuzzBad);
 #else
         iprintf("\x1b[18;1H\x1b[37mworst frame %d.%d ms (16.7)  ", T10(profWorstShow));
@@ -1680,6 +1902,12 @@ static void hudPrint(int r) {
 #ifdef SCRIPT_DEBUG_DOOR
     case 2:  iprintf("\x1b[2;1H\x1b[37mdoor s%d t%3d ang%6d y%d  ", doorState, (int)(doorT * 100.0f), doorAng, (int)(py * 100.0f)); break;
     case 3:  iprintf("\x1b[3;1H\x1b[37mwater %s tex frame %d ", waterOk() ? "ok" : "FAILED", (frame / 6) % WATER_FRAMES); break;
+#elif defined(SCRIPT_EFUZZ)
+    case 3:  iprintf("\x1b[3;1H\x1b[37m1st@%d box%d enemyHits%d  ", efzBadAt, efzBadBox, efzBadEH); break;
+    case 7:  iprintf("\x1b[7;1H\x1b[37mT@%d E%d,%d P%d,%d     ", efzTAt, (int)(efzTEX * 10), (int)(efzTEZ * 10), (int)(efzTX * 10), (int)(efzTZ * 10)); break;
+    case 8:  iprintf("\x1b[8;1H\x1b[37mhave%d i%d/%d s%d ag%d los%d h%d a%d ", efzTHave, efzTI, efzTN, efzTSearch, efzTAggro, efzTLos, efzTHit, efzTAtk); break;
+    case 9:  iprintf("\x1b[9;1H\x1b[37mE %d,%d  B %d,%d %dx%d    ", (int)(efzBadX * 10), (int)(efzBadZ * 10), (int)(efzBoxX * 10), (int)(efzBoxZ * 10), (int)(efzBoxW * 10), (int)(efzBoxD * 10)); break;
+    case 12: iprintf("\x1b[12;1H\x1b[37mtop%d h%d nb%d      ", (int)(efzBoxTop * 100), (int)(efzBoxH * 100), nbox); break;
 #elif defined(SCRIPT_DEBUG_TRANS)
     case 3:  iprintf("\x1b[3;1H\x1b[37mtrans %d t%2d sc%d f%3d  ", trans, transT, scene, frame); break;
 #elif defined(SCRIPT_DEBUG_ITEM)
@@ -1689,7 +1917,10 @@ static void hudPrint(int r) {
         iprintf("\x1b[2;1H\x1b[37mslid %d.%02d r%d f%d  ", cm / 100, cm % 100, itemRest, (dbgStopFrame ? dbgStopFrame : frame) - dbgRelFrame);
         break; }
 #elif defined(SCRIPT_DEBUG_ENEMY)
-    case 2:  iprintf("\x1b[2;1H\x1b[37me %d,%d s%d hp%d yaw%d   ", (int)(ex*10), (int)(ez*10), estate, ehp, (yawI*360)/32768); break;
+    case 2:  iprintf("\x1b[2;1H\x1b[37me%d,%d s%d h%d p%d/%d x%d a%d ", (int)(ex*10), (int)(ez*10), estate, ehp, eHavePath ? ePathI : -1, navPathLen(), eLastExp, eAggro); break;
+    case 7:  iprintf("\x1b[7;1H\x1b[37mblk(+z)%d blk(-x)%d blk(+x)%d  ", enemyBlocker(ex, ez + 0.03f), enemyBlocker(ex - 0.03f, ez), enemyBlocker(ex + 0.03f, ez)); break;
+    case 8:  iprintf("\x1b[8;1H\x1b[37mx%d z%d -> %d,%d m%d     ", (int)(ex * 100), (int)(ez * 100), (int)(eDbgTX * 100), (int)(eDbgTZ * 100), eDbgMode); break;
+    case 9:  iprintf("\x1b[9;1H\x1b[37merr%d turn%d ask %d,%d got %d,%d     ", eDbgErr, eDbgTurnOnly, (int)(eDbgRX * 10000), (int)(eDbgRZ * 10000), (int)(eDbgAX * 10000), (int)(eDbgAZ * 10000)); break;
 #endif
     }
 }
@@ -1703,7 +1934,7 @@ static void drawHud(void) {
     for (int n = 0; n < HUD_NROWS && budget; n++) {
         int r = (cursor + n) % HUD_NROWS;
         u32 k = hudKey(r);
-        if (k == 0 && !(valid & (1u << r)) && (r < 13 && r > 1 && r != 2 && r != 3 && r != 4 && r != 5)) continue;   /* no dynamic content on static rows */
+        if (k == 0 && !(valid & (1u << r)) && (r < 13 && r > 1 && r != 2 && r != 3 && r != 4 && r != 5 && r != 7 && r != 8 && r != 9 && r != 12)) continue;   /* no dynamic content on static rows */
         if ((valid & (1u << r)) && k == lastKey[r]) continue;
         lastKey[r] = k; valid |= 1u << r;
         hudPrint(r);
@@ -1777,6 +2008,56 @@ static void fuzzStep(void) {
     updatePlayer();
     fuzzFrames++;
     if (hitAny(px, py, pz)) fuzzBad++;
+}
+
+#endif
+
+#ifdef SCRIPT_EFUZZ
+/* Enemy fuzzer. The enemy and a target are dropped on random free nav cells; he chases it; when he reaches it (or gives up after
+   1,800 steps) it moves elsewhere. Every step it checks, with the PLAYER's collision test (a separate implementation with a
+   smaller radius, so if he overlaps by that much he is really inside something), whether he is inside a solid. It also counts how
+   many targets were reached, timed out, or unreachable (the search itself says so). */
+static int efzFreePoint(float *ox, float *oz) {
+    for (int tries = 0; tries < 400; tries++) {
+        float x = boundsX0 + (float)(rnd16() % (int)((boundsX1 - boundsX0) * 100.0f)) * 0.01f;
+        float z = boundsZ0 + (float)(rnd16() % (int)((boundsZ1 - boundsZ0) * 100.0f)) * 0.01f;
+        if (x > 5.0f) continue;                                          /* the meadow only (the door stays shut to him) */
+        buildNear(x, z);
+        if (!navBlockedAt(q8(x), q8(z)) && !hitAny(x, 0.0f, z)) { *ox = x; *oz = z; return 1; }
+    }
+    return 0;
+}
+static void efuzzStep(void) {
+    if (efzSteps == 0) { float x, z; if (efzFreePoint(&x, &z)) { ex = x; ez = z; ey = 0.0f; } estate = 0; hp = MAX_HP; invuln = 99999; }
+    if (efzTargetT > 1800 || (px - ex) * (px - ex) + (pz - ez) * (pz - ez) < 1.3f * 1.3f) {
+        if (efzTargetT <= 1800) efzReach++;
+        else if (efzSteps > 0) {
+            efzTimeout++;
+            if (efzTimeout == 1) {
+                efzTX = px; efzTZ = pz; efzTEX = ex; efzTEZ = ez; efzTHave = eHavePath; efzTI = ePathI; efzTN = navPathLen(); efzTSearch = eSearching;
+                efzTAggro = eAggro; efzTAt = (int)efzSteps; efzTAtk = eAtkT; efzTLos = navLos(q8(ex), q8(ez), q8(px), q8(pz)); efzTHit = enemyHits(ex, ez);
+            }
+        }
+        for (int tries = 0; tries < 30; tries++) {                       /* a new target the search can actually reach */
+            float x, z; if (!efzFreePoint(&x, &z)) break;
+            int sx, sz, gx, gz; navCellOf(q8(ex), q8(ez), &sx, &sz); navCellOf(q8(x), q8(z), &gx, &gz);
+            navStart(sx, sz, gx, gz); int r; do { r = navStep(1000000); } while (r == 0);
+            if (r == 1) { px = x; pz = z; py = 0.0f; break; }
+            efzUnreach++;
+        }
+        efzTargetT = 0; eHavePath = 0; eSearching = 0; eRepathT = 0; eAtkT = 0; eatkCool = 0;
+    }
+    frame++; invuln = 99999; hp = MAX_HP;
+    updateEnemy();
+    efzTargetT++; efzSteps++;
+    buildNear(ex, ez);
+    if (hitAny(ex, ey, ez)) {
+        efzBad++;
+        if (efzBad == 1) {                                                  /* remember the first one: where, and against what */
+            efzBadX = ex; efzBadZ = ez; efzBadEy = ey; efzBadAt = (int)efzSteps; efzBadEH = enemyHits(ex, ez); efzBadEstate = estate;
+            for (int k = 0; k < nearN; k++) if (overlapsBox(&boxes[nearIdx[k]], ex, ey, ez)) { const Box *bb = &boxes[nearIdx[k]]; efzBadBox = nearIdx[k]; efzBoxX = bb->cx; efzBoxZ = bb->cz; efzBoxW = bb->w; efzBoxD = bb->d; efzBoxTop = bb->topY; efzBoxH = bb->h; break; }
+        }
+    }
 }
 #endif
 
@@ -1912,6 +2193,7 @@ static void buildMeadow(void) {
     portal = (Portal){ 0.0f, 7.0f, 0.70f, 0.45f, SC_SNOW, 0.0f, -6.2f, 8192, 240, 190, 90 };       /* arrive facing +z */
     boundsX0 = -25.0f; boundsX1 = 14.0f; boundsZ0 = -17.0f; boundsZ1 = 17.0f;
     doorAabb();
+    enemyBuildNav();
 }
 
 /* scene B: the snow yard (24 x 20), filled in at run time into boxesB. */
@@ -2101,6 +2383,9 @@ int main(void) {
 #ifdef SCRIPT_FUZZ
         for (int k = 0; k < SCRIPT_FUZZ; k++) fuzzStep();
 #endif
+#ifdef SCRIPT_EFUZZ
+        for (int k = 0; k < SCRIPT_EFUZZ; k++) efuzzStep();
+#endif
 #ifdef SCRIPT_FREEZE_AT
         /* deterministic animation test (compiled out of real builds; define the
            SCRIPT_* values in include/script_cfg.h): scripted jumps and walking, then
@@ -2124,7 +2409,11 @@ int main(void) {
 #endif
             if (frame == SCRIPT_JUMP1_AT) keys |= KEY_A;
 #ifdef SCRIPT_TELE_AT
-            if (frame == SCRIPT_TELE_AT) { px = SCRIPT_TX; py = SCRIPT_TY; pz = SCRIPT_TZ; vy = 0.0f; }
+            if (frame == SCRIPT_TELE_AT) { px = SCRIPT_TX; py = SCRIPT_TY; pz = SCRIPT_TZ; vy = 0.0f;
+#ifdef SCRIPT_ENEMY_X
+                ex = SCRIPT_ENEMY_X; ez = SCRIPT_ENEMY_Z; ey = 0.0f; eHavePath = 0; eSearching = 0; eAtkT = 0;
+#endif
+            }
 #endif
 #ifdef SCRIPT_DOOR_AT
             if (frame == SCRIPT_DOOR_AT && doorState == 0) doorState = 1;
@@ -2181,9 +2470,11 @@ int main(void) {
             if (attackPending) resolveAttack();
             else if (held) releaseCrate();
         }
-        if (inMeadow()) { updateNpc(); updateVillager(); updateEnemy(); }
+        if (inMeadow()) { updateNpc(); updateVillager(); profMark(PF_UPD); updateEnemy(); profMark(PF_EN); }
         updateCoins();
+#ifndef SCRIPT_EFUZZ                  /* the enemy fuzzer drops targets anywhere, including in the gateway: no scene changes while it runs */
         checkPortal();
+#endif
 
         if (pressed & KEY_B) doUse();
         if (pressed & KEY_X) doAttack();

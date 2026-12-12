@@ -55,8 +55,20 @@ static inline rgb tinted(u16 c) {
     return (rgb)(r | (g << 5) | (b << 10));
 }
 
+/* The red variant (the enemy): the same mesh, recoloured. Per vertex, luminance of the original colour -> a red of the same
+   brightness (so the shading in the atlas, the dark skull against the lighter limbs, survives), and the glowing eyes become
+   a hot yellow-orange. Built once at start-up: 418 vertices, nothing per frame. */
+static u16 redCols[SKEL_VERT_COUNT];
+static int usePalette;                         /* 0 = the original colours, 1 = red */
+
 void skelInit(void) {
-    /* nothing to upload: the character is vertex-coloured */
+    for (int v = 0; v < SKEL_VERT_COUNT; v++) {
+        int c = COLS[v], r = c & 31, g = (c >> 5) & 31, b = (c >> 10) & 31;
+        int L = (r * 77 + g * 150 + b * 29) >> 8;                 /* 0..31 */
+        int R = L * 7 / 4 + 4, G = L * 2 / 7, B = L * 2 / 7;
+        if (R > 31) R = 31;
+        redCols[v] = (u16)(R | (G << 5) | (B << 10));
+    }
 }
 
 /*--- sampling a clip --------------------------------------------------------*/
@@ -194,7 +206,7 @@ void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
     u16 t1 = TIMER_DATA(0);
     skelProfBuild += (u16)(t1 - t0);
 
-    const u16 *cols = COLS;
+    const u16 *cols = usePalette ? redCols : COLS;
     const u16 *p = STRIPS;
     int stripIdx = 0;
 
@@ -214,7 +226,7 @@ void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
             glBegin(GL_TRIANGLE_STRIP);
             for (int k = 0; k < n; k++) {
                 int v = *p++;
-                glColor(glow ? RGB15(6, 30, 24) : tinted(cols[v]));
+                glColor(glow ? (usePalette ? RGB15(31, 24, 4) : RGB15(6, 30, 24)) : tinted(cols[v]));
                 glVertex3v16(posbuf[v * 3], posbuf[v * 3 + 1], posbuf[v * 3 + 2]);
             }
             glEnd();
@@ -223,4 +235,15 @@ void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
     }
     tintR = tintG = tintB = 256;
     skelProfSubmit += (u16)(TIMER_DATA(0) - t1);
+}
+
+/* Draw a second character with the red palette. It must not inherit the player's throw overlay or fade (those are global to
+   this file), so they are saved, replaced by the enemy's own (a NULL overlay pose = none), and restored. */
+void skelDrawEnemy(const SkelMix *m, int tr, int tg, int tb, const SkelPose *pose, int refFrame, int weight) {
+    SkelPose keepOvl = ovl; int keepRef = ovlRef, keepW = ovlW, keepFade = fadeW;
+    if (pose && weight > 0) skelSetOverlay(pose, refFrame, weight); else ovlW = 0;
+    fadeW = 0; usePalette = 1;
+    skelDrawMix(m, tr, tg, tb);
+    usePalette = 0;
+    ovl = keepOvl; ovlRef = keepRef; ovlW = keepW; fadeW = keepFade;
 }

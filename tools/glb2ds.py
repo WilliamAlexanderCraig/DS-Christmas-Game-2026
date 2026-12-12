@@ -341,7 +341,7 @@ STATIC_BONE = {          # rigid extras: which bone carries each non-skinned mes
 }
 
 
-def add_leg_bones(g, positions, uvs, normals, joints, weights, mesh_tris, inv_bind, name_to_joint):
+def add_leg_bones(g, positions, uvs, normals, joints, weights, mesh_tris, inv_bind, name_to_joint, leg_sides=8):
     """The rogue's legs are only trousers and boots: delete the trousers and no
     thigh or shin geometry is left. Generate simple tapered bone shafts instead,
     each rigidly weighted to the joint it hangs from, so the skeleton stays whole.
@@ -380,7 +380,7 @@ def add_leg_bones(g, positions, uvs, normals, joints, weights, mesh_tris, inv_bi
         d = norm(tuple(b - a for a, b in zip(A, B)))
         ref = (1.0, 0.0, 0.0) if abs(d[0]) < 0.9 else (0.0, 0.0, 1.0)
         p1 = norm(cross(d, ref)); p2 = cross(d, p1)
-        sides = 8 if jn.startswith("upperleg") or jn.startswith("lowerleg") else 6
+        sides = leg_sides if jn.startswith("upperleg") or jn.startswith("lowerleg") else max(3, leg_sides - 2)
         base = len(positions)
         for end, (P, r) in enumerate(((A, rA), (B, rB))):
             for k in range(sides):
@@ -397,7 +397,7 @@ def add_leg_bones(g, positions, uvs, normals, joints, weights, mesh_tris, inv_bi
     print(f"  added leg bone shafts: {len(tris)} triangles")
 
 
-def gather(g, buf, target_tris=None, drop_meshes=(), drop_cells=None, fine_cells=(), fine=0.5, coarse=1.0, bone_legs=False):
+def gather(g, buf, target_tris=None, drop_meshes=(), drop_cells=None, fine_cells=(), fine=0.5, coarse=1.0, bone_legs=False, leg_sides=8, swatch_scale=None, mesh_scale=None):
     """Flatten every primitive into one vertex/index soup."""
     positions, uvs, joints, weights, normals = [], [], [], [], []
     mesh_tris = []        # (name, [triangle...], external?, glow?)
@@ -472,10 +472,17 @@ def gather(g, buf, target_tris=None, drop_meshes=(), drop_cells=None, fine_cells
     def swatch(i):
         return min(3, int((1.0 - uvs[i][1]) * 4)) * 8 + min(7, int(uvs[i][0] * 8))
     vscale = [fine if swatch(i) in fine_cells else coarse for i in range(len(positions))]
+    if swatch_scale:                  # explicit per-swatch grid scale (overrides fine/coarse for those swatches)
+        vscale = [swatch_scale.get(swatch(i), vscale[i]) for i in range(len(positions))]
+    if mesh_scale:                    # ...and a per-mesh multiplier on top, e.g. Head:0.8 keeps more skull
+        for (nm, a, b) in ranges:
+            m = mesh_scale.get(nm.replace("Skeleton_Rogue_", ""))
+            if m and b:
+                for i in range(a, b): vscale[i] *= m
 
     if target_tris:
         total = sum(len(t) for (_n, t, _e, _g) in mesh_tris)
-        lo, hi = 0.005, 0.30
+        lo, hi = 0.005, 1.5          # (was 0.30: that capped the result at ~440 triangles)
         for _ in range(22):
             cell = (lo + hi) / 2
             n = sum(len(decimate_mesh(positions, uvs, normals, joints, weights, t, cell, vscale)[5])
@@ -510,7 +517,7 @@ def gather(g, buf, target_tris=None, drop_meshes=(), drop_cells=None, fine_cells
               f"(cell {cell:.3f}), {len(positions)} verts")
 
     if bone_legs:
-        add_leg_bones(g, positions, uvs, normals, joints, weights, mesh_tris, inv_bind, name_to_joint)
+        add_leg_bones(g, positions, uvs, normals, joints, weights, mesh_tris, inv_bind, name_to_joint, leg_sides)
 
     return dict(ranges=ranges, mesh_tris=mesh_tris,
                 positions=positions, uvs=uvs, normals=normals,
@@ -610,6 +617,9 @@ def main():
     ap.add_argument("--fine-cells", default="", help="atlas swatches to keep detailed, e.g. 17")
     ap.add_argument("--fine", type=float, default=0.5, help="grid scale for fine swatches")
     ap.add_argument("--coarse", type=float, default=1.0, help="grid scale for everything else")
+    ap.add_argument("--swatch-scale", default="", help="17:0.6,27:0.8  grid scale per atlas swatch")
+    ap.add_argument("--mesh-scale", default="", help="Head:0.8,Eyes:2  grid multiplier per mesh")
+    ap.add_argument("--leg-sides", type=int, default=8, help="sides of the thigh/shin bone shafts (spine and hip bar use 2 fewer, min 3)")
     ap.add_argument("--target-tris", type=int, default=0,
                     help="decimate towards this triangle budget (DS caps ~2048/frame)")
     args = ap.parse_args()
@@ -644,7 +654,9 @@ def main():
                   drop_meshes={m.strip() for m in args.drop_meshes.split(",") if m.strip()},
                   drop_cells=drop_cells,
                   fine_cells={int(c) for c in args.fine_cells.split(",") if c.strip()},
-                  fine=args.fine, coarse=args.coarse, bone_legs=args.bone_legs)
+                  fine=args.fine, coarse=args.coarse, bone_legs=args.bone_legs, leg_sides=args.leg_sides,
+                  swatch_scale={int(k): float(v) for k, v in (p.split(":") for p in args.swatch_scale.split(",") if p)},
+                  mesh_scale={k: float(v) for k, v in (p.split(":") for p in args.mesh_scale.split(",") if p)})
     vcount = len(mesh["positions"])
     tri_total = sum(len(t) for (_n, t, _e, _g) in mesh["mesh_tris"])
     print(f"vertices {vcount}, triangles {tri_total}")

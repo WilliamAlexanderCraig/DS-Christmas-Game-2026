@@ -24,10 +24,21 @@
 #                                  thin ribs/leg bones survive; gloves/boots go chunkier
 set -euo pipefail
 cd /opt/data/nds-dev
+set +u   # env.sh reads LD_LIBRARY_PATH, which may be unset: under -u the script used to exit here, silently
 source scripts/env.sh >/dev/null 2>&1
+set -u
 K=assets/kaykit/KayKit_Skeletons_1.1_FREE
 A=$K/Animations/gltf/Rig_Medium
 OUT=${1:-projects/fieldtest}
+# Default = the 600-triangle character (598: 540 decimated + 58 leg-shaft triangles). The per-mesh / per-swatch grid scales
+# below were FITTED (random search against a per-part budget: skull 199, ribs 70, arms 64 each, legs 54 each, eyes 16, jaw 19,
+# which suits a camera that looks down on the head). The original hi-res character (1,874 tris) is:
+#   SKEL_TARGET=1790 SKEL_LEG_SIDES=8 SKEL_SWATCH= SKEL_MESH= bash scripts/bake_character.sh
+TARGET=${SKEL_TARGET:-540}           # triangles before the leg shafts are added (see --bone-legs)
+LEGSIDES=${SKEL_LEG_SIDES:-5}
+BAKED=${BAKED_DIR:-/opt/data/nds-dev/projects/assets/baked}
+FINE=${SKEL_FINE:-0.45}; COARSE=${SKEL_COARSE:-1.7}
+SWATCH=${SKEL_SWATCH-17:1.08,27:0.80,30:0.64,7:0.50}; MESHSC=${SKEL_MESH-Head:1.00,Body:0.60,ArmLeft:0.80,ArmRight:0.80,LegLeft:0.86,LegRight:0.86,Jaw:1.00,Eyes:0.99}     # optional per-swatch / per-mesh grid scales, see glb2ds.py
 python3 tools/glb2ds.py \
   --char $K/characters/gltf/Skeleton_Rogue.glb \
   --clip-spec "WALK:$A/Rig_Medium_MovementBasic.glb:Walking_A:18:loop" \
@@ -38,14 +49,14 @@ python3 tools/glb2ds.py \
   --clip-spec "THROWREF:$A/Rig_Medium_General.glb:Throw:1:once+mirror+lock" \
   --clip-spec "THROW:$A/Rig_Medium_General.glb:Throw:26:once+mirror+lock:0.30:1.366" \
   --clip-spec "RUN:$A/Rig_Medium_MovementBasic.glb:Running_A:16:loop" \
-  --target-tris 1790 --bone-legs \
+  --target-tris $TARGET --bone-legs --leg-sides $LEGSIDES \
   --texture $K/texture/skeleton_texture.png \
   --drop-meshes Hood,Cape \
   --drop-cells "Body:31,26,10;LegLeft:31;LegRight:31" \
-  --fine-cells 17 --fine 0.45 --coarse 1.7 \
+  --fine-cells 17 --fine $FINE --coarse $COARSE --swatch-scale "$SWATCH" --mesh-scale "$MESHSC" \
   --out "$OUT"
 cd "$OUT/data"
 for f in skeleton_frames skeleton_idle skeleton_uvs skeleton_strips skeleton_colors skeleton_hand skeleton_mask; do
-  bin2s -a 4 $f.bin > $f.s && mv $f.bin /opt/data/nds-dev/projects/assets/baked/$f.bin
+  bin2s -a 4 $f.bin > $f.s && mkdir -p $BAKED && mv $f.bin $BAKED/$f.bin
 done
 cd .. && rm -rf build fieldtest.elf fieldtest.nds && make 2>&1 | grep -E ' error|warning|built'
