@@ -1624,7 +1624,7 @@ static u32 hudKey(int r) {
     case 19: return (u32)(uintptr_t)animName;
     case 20: return (u32)(frame >> 3);                    /* polygons: refreshed 7 times a second */
     case 21: return (u32)(frame >> 2);                    /* position: 15 times a second */
-    case 22: return (u32)goalReached | ((u32)doorEverOpened << 1) | ((u32)(everKilled || coinCount) << 2);
+    case 22: return (u32)goalReached | ((u32)doorEverOpened << 1) | ((u32)(everKilled || coinCount) << 2) | ((u32)scene << 3);
     case 23: return (u32)gameFps;
 #if defined(SCRIPT_FUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM) || defined(SCRIPT_DEBUG_TRANS)
     case 2: case 3: return (u32)(frame >> 2);
