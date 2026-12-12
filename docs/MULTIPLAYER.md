@@ -1,0 +1,202 @@
+# Local wireless multiplayer: research and plan
+
+Goal: two DSes in the same room, one gift game, **two of the main character in the same world**. This document is the
+research (what the hardware, the SDK and the emulators can actually do), then the design and the tests.
+
+Short version: the DS side is a solved problem *if* we replace one library; the emulator supports the hardware path; the
+browser player already has a Wi-Fi bridge that can do local play between tabs.
+
+## 1. What the hardware offers
+
+| | |
+|---|---|
+| radio | 802.11b, 1 and 2 Mbps only (no 5.5/11), channels 1-13 |
+| local mode | "NiFi": one console is a **host/AP**, up to **15 clients** associate to it, no router, no WEP/WPA |
+| frames | normal 802.11 frames; Nintendo's MP uses CMD/REPLY slots so clients reply in turn without CPU involvement (contention-free period) |
+| range | same room, a few metres; channel must match on every console |
+| bandwidth | 2 Mbps PHY, shared: fine for 2-4 players at 20-30 Hz, not for streaming |
+
+Sources: [BlocksDS Wi-Fi tutorial](https://blocksds.skylyrac.net/tutorial/advanced/wifi/),
+[DSWifi local multiplayer guide](https://blocksds.skylyrac.net/dswifi/md_documentation_2local__multiplayer__mode.html),
+[GBATEK Download Play / MP](http://problemkaputt.de/gbatek-ds-wifi-nintendo-ds-download-play.htm).
+
+## 2. What homebrew can use today (this decides the SDK question)
+
+| option | local multiplayer? | notes |
+|---|---|---|
+| **devkitPro dswifi 2.1.0 (installed here)** | **No.** | `libdswifi9.a` exports exactly six `Wifi_` functions (`InitDefault`, `ConnectAP`, `DisconnectAP`, `AutoConnect`, `AssocStatus`, `GetIP`). No `Wifi_Multiplayer*` in `dswifi9.h`. Internet only. |
+| **BlocksDS dswifi** | **Yes**, documented | `Wifi_InitDefault(INIT_ONLY|WIFI_LOCAL_ONLY)` (local-only saves **>100 KB RAM**), `Wifi_MultiplayerHostMode(max_clients, host_pkt, client_pkt)`, `Wifi_BeaconStart(ssid, game_id)`, `Wifi_MultiplayerAllowNewClients`, `Wifi_SetChannel`, `Wifi_LibraryModeReady`, packet handlers (`WIFI_MPTYPE_REPLY`/`DATA`), `Wifi_MultiplayerClientToHostDataTxFrame` / `...HostToClientDataTxFrame`, `Wifi_IdleMode`. Two transfer modes: optimised MP slots (fixed packet sizes, best for 3+ players) or **direct transfers** (any size, best for 2 players). |
+| **jpenny1993/dswifi fork** | **Yes**, devkitPro-compatible | Adds a NiFi layer (from CTurt/dsgmLib) on top of the *devkitPro* dswifi: `NiFi_Init(channel, timer, "GAME")`, `NiFi_CreateRoom()`, `NiFi_ScanRooms()`, `NiFi_JoinRoom()`, `NiFi_SendBroadcast()`, `NiFi_BroadcastPosition()`, spectator mode, host migration; event hooks run in interrupt context; circular RX buffers drop stale packets (right call for a game). |
+| CTurt/dsgmLib | Yes, old | the origin of the NiFi code both of the above derive from. |
+
+Consequence: **the game cannot ship local multiplayer on the stock devkitARM dswifi.** Two ways forward — and the first
+one was tried, so it is no longer a guess:
+
+* **A. drop-in replacement — TRIED, REJECTED.** `jpenny1993/dswifi` was cloned and built here (it is dswifi **0.4.2** with
+  the NiFi layer added). It does not compile against libnds 2.0.2: `fifoSetValue32Handler`, `FIFO_DSWIFI`, `TIMER3_DATA`,
+  `TIMER3_CR` were all removed or renamed, and the fork's ARM7 half targets the old ARM7 core, which libnds 2.x ships
+  prebuilt. Porting it means resurrecting an old ARM7 core, not patching a few calls. Not worth it.
+* **B. move to BlocksDS (chosen).** A maintained SDK with MP support in its dswifi — verified in its header:
+  `Wifi_MultiplayerHostMode`, `Wifi_MultiplayerClientMode`, `Wifi_BeaconStart`, `Wifi_MultiplayerHostToClientDataTxFrame`,
+  `Wifi_MultiplayerClientToHostDataTxFrame`, `Wifi_MultiplayerClientReplyTxFrame`, `Wifi_MultiplayerGetClientMask`,
+  `Wifi_MultiplayerKickClientByAID`, `Wifi_MPPacketType { CMD, REPLY, DATA }`, `WIFI_LOCAL_ONLY`. It is libnds-compatible
+  (there is an official "Migrating from devkitARM" guide) but the toolchain and Makefile change, so the game has to be
+  rebuilt and verified there. Install (no root needed; it lives in a prefix):
+
+```sh
+# Wonderful Toolchain first, then BlocksDS from its repo
+export PATH=/opt/wonderful/bin:$PATH
+wf-pacman -Syu wf-tools wf-config
+wf-config repo enable blocksds
+wf-pacman -Syu
+wf-pacman -S blocksds-toolchain        # + blocksds-docs for the examples
+source /opt/wonderful/bin/wf-env       # sets BLOCKSDS / BLOCKSDSEXT
+```
+
+Its high-level API is text-shaped (a command + 6 × 32-char strings), so the plan is to call its *low-level* frame send /
+receive and put our own binary framing on top, or patch the fork. Either way we own the packet format.
+
+## 3. Does the emulator support it? Yes — with a caveat
+
+**melonDS implements the MP hardware path generically**, not per game. `src/Wifi.cpp` has the host/client MP state
+(`IsMP`, `IsMPClient`, `MPClientMask`, `MPClientReplies`), the CMD/REPLY slots, association IDs and the beacon logic, and
+calls out to `Platform::MP_SendCmd/MP_SendReply/MP_RecvReplies`. Anything that drives those registers — a commercial game
+or our homebrew — goes through the same code.
+
+How to use it (melonDS 1.1, the build in `tools/`):
+
+* same machine: **System → Multiplayer → Launch new instance** (melonDS 1.0+ runs instances in one process);
+* across machines: **System → Multiplayer → Host LAN game** / **Join LAN game** on the same LAN.
+
+Caveats: both instances should use the same firmware/BIOS dumps; the emulator is not a DS — its MP timing is approximate.
+
+**Unverified, and the first thing to test:** whether our homebrew build actually associates and exchanges frames under
+melonDS. That is Phase 0 below, and it gates everything else. If it fails there, the fallback is real hardware for
+multiplayer testing (two DS Lites, two DSpico cards) and the web bridge for the demo.
+
+## 4. The web player: better than expected
+
+The vendored pilas-melonDS player already contains a **Wi-Fi bridge**, and the melonDS core inside it exposes the MP
+interface (`_pilas_push_wifi_rx`, `_pilas_wifi_tx_pending/type/len/ptr/timestamp/aid/drop`,
+`_pilas_set_wifi_bridge_enabled`). The UI (Advanced options → Wi-Fi) has four modes:
+
+| mode | what it does | use |
+|---|---|---|
+| **Local tabs** | `BroadcastChannel("pilas-melonds-wifi")` between tabs of the same page | **two tabs on one machine = two DSes.** No server. |
+| WebSocket | raw MP packets to a `ws://` URL | remote players (needs a tiny relay) |
+| Browser internet | fake AP + a JS IPv4/TCP shim for WFC internet | irrelevant here |
+| Off | no bridge | default |
+
+So the Pages demo can show real local multiplayer **without any backend**: open the player twice, set Wi-Fi → Local tabs
+in both, start the ROM in both. Caveats: same browser profile/origin for `BroadcastChannel`; cross-machine play needs the
+relay; the bridge adds JS per packet, so keep the update rate modest.
+
+## 5. Design: two characters, one world
+
+### 5.1 Roles
+
+**Host = the DS that started the session.** It owns the world; the client owns nothing but its own character's motion.
+
+| thing | owner | replicated? |
+|---|---|---|
+| own position/yaw/animation state | each console (locally simulated, no waiting) | sent 20 Hz, 12 bytes |
+| coins (spawn, pickup, count) | host | events only ("coin 7 taken by P2") |
+| crate (held/thrown position) | whoever holds it; on throw the thrower sends the release state | 10 Hz while moving, event on grab/throw |
+| enemy | host | 10 Hz (pos, yaw, state, hp flash) |
+| door / platform / water | host | event on change |
+| scene transitions | host decides, client follows | event + fade |
+| camera, HUD text, walk/run/sprint blend | nobody | derived locally from movement |
+
+No prediction/reconciliation for the remote body: a co-op gift game tolerates 100 ms of lag on the *other* character far
+better than it tolerates rubber-banding. The local character is never delayed.
+
+### 5.2 Packet format
+
+One frame type, 16 bytes max, little-endian, on top of NiFi's raw send:
+
+```
+u8  type      // 1 HELLO, 2 STATE, 3 EVENT, 4 WORLD, 5 BYE
+u8  seq       // wraps; older than the last accepted = drop
+u8  player    // 0 host, 1 client
+u8  flags     // bit0 grounded, bit1 sprinting, bit2 attack, bit3 carrying, bit4 dead
+s16 x, z      // 8.8 fixed point, world units
+u16 yaw       // DS angle units
+u16 animPhase // walk cycle phase, 0..4095 (lets the far character's feet match its speed)
+u16 aux       // event id / coin index / scene id, by type
+```
+
+STATE goes out every 3rd frame (20 Hz), EVENT immediately and twice (fire-and-forget, then ack via the next STATE's event
+id), WORLD at 10 Hz. On a 2 Mbps link a 16-byte frame at 20 Hz × 2 players is ~6 kbit/s: nothing.
+
+Remote character: keep a 3-sample buffer, draw 100 ms in the past, interpolate position linearly, slerp the yaw in angle
+units, drive `walkPhase` from the received phase so the gait matches, and reuse the existing `skelDrawMix` path. The
+second character already exists as code: the enemy is the same baked mesh with a palette swap and its own overlay
+(`skelDrawEnemy`); generalise the palette to a parameter (`0 player, 1 enemy red, 2 guest teal`) and give the guest its
+own overlay for attacks.
+
+### 5.3 Session flow
+
+1. Title screen (bottom): **[ A ] 1 player   [ X ] 2 players**.
+2. Host: `NiFi_CreateRoom()` on channel 6 (fall back to 1, 11), beacon "GIFT"/game id, show "waiting…" with the channel.
+3. Client: `NiFi_ScanRooms()`, list rooms, join the first with our game id; on accept, host sends WORLD (seed, scene,
+   coins, crate) and both fade into the meadow at two spawn points 2 units apart.
+4. If the client drops: pause overlay on the client, host shows "P2 left" and keeps playing.
+5. Single-player must be bit-for-bit the game we ship today, with the wifi library not even initialised.
+
+### 5.4 Cost
+
+The enemy (a second skinned character with the same mesh) measured **+1 ms** and the frame still ran 60 fps. Wifi adds
+the ARM7 library's timer/DMA and per-packet ARM9 work: assume **1-2 ms**. The current worst frame is 6.9-10 ms of a
+16.7 ms budget, so 2 players + wifi is expected to fit, but it must be measured, not assumed.
+
+## 6. Plan, with gates
+
+| phase | work | gate (must pass before moving on) |
+|---|---|---|
+| **0a. BlocksDS port (1 day)** | install BlocksDS in a prefix; build the current game there unchanged; keep devkitARM for reference builds | the BlocksDS build boots both scenes, same visuals (screenshot diff), same fps within 1; if it does not, fix or abandon the SDK move before writing any netcode |
+| **0b. NiFi spike (½ day)** | `projects/nifitest`: two consoles exchange a counter and a touch position over `Wifi_MultiplayerHostMode`/`ClientMode`; HUD prints peers, rx, tx | two melonDS instances (LAN) both show a rising RX count and the peer's value. **This is the gate for the whole feature.** If it fails: hardware-only multiplayer testing, and the web demo stays single-player. |
+| **1. link layer (1-2 days)** | `include/net.h` + `source/net.c`, plain C (no libnds) with a transport vtable: `send(bytes,len)`, `recv()`, `now()`. Session FSM, sequence numbers, 200 ms timeout, ring buffers, role handoff. Host tests with a fake transport that injects loss/latency/reorder | host test: 10,000 frames through 20 % loss/80 ms jitter, no state corruption, reconnect in <1 s |
+| **2. co-op in the world (2-3 days)** | second actor struct + palette, remote interpolation, host authority for coins/enemy/door/crate/scene, spawns, HUD "P2" indicator, join menu | two melonDS instances: walk both characters around, pick up the same coin (only one gets it), throw the crate, open the door, walk through the gateway together (both scenes), enemy chases the nearer player |
+| **3. hardening (1 day)** | dropout/rejoin, packet loss bursts (walk behind a wall), 30-minute soak, profile with wifi on | 0 desyncs, 0 crashes, worst frame < 16.7 ms, fps ≥ 60 in both scenes |
+| **4. web (1 day)** | player: Wi-Fi → Local tabs in both tabs; a "2-player" note on the landing page; optional `relay/` Worker for WebSocket mode | two tabs of the live player join, see each other, complete the same checks as phase 2 |
+| **5. hardware (user)** | two DS Lites + DSpico, one ROM on both | the real test: join, play, no lag spikes |
+
+Effort: about 1.5 weeks of sessions for phases 0-4 (the BlocksDS port is the tax for real local multiplayer), which is
+why phase 0 exists: each half can kill the plan cheaply, before any game code is touched.
+
+## 7. Test plan in detail
+
+* **Host tests (no emulator):** the net module is plain C, so two endpoints can run in one process over a fake link
+  (`tools/test_net.c`, like `tools/test_nav.c`): sequence handling, loss, reorder, timeout, role change. Assert on the
+  resulting state, not on log text.
+* **Emulator, two consoles:** **two Xvfb displays** (`:99`, `:100`), one melonDS each, joined through **LAN multiplayer**
+  (loopback sockets), so each screen can be screenshotted independently and each window driven by its own mouse. Scripted
+  build `SCRIPT_MPTEST`: instance A auto-hosts, instance B auto-joins at frame 60, both walk a fixed route, HUD prints
+  `mp host/client peers rx tx pos(remote) lag`. Compare the two screenshots frame by frame.
+* **Determinism/desync check:** both consoles log their world state (coin mask, crate position, enemy position) every 60
+  frames; the test diffs the two logs. A divergence names the exact event.
+* **Hardware:** two DS Lites, two DSpico cards, same ROM. Try both channels 1 and 6, both rooms, walk out of range and
+  back, lid close/open.
+* **Web:** two tabs, Wi-Fi → Local tabs, screenshot both tabs (they are separate browser targets), same acceptance as
+  phase 2. Then the WebSocket mode through a local relay to prove the remote path.
+* **Regression:** single-player fuzz (`SCRIPT_FUZZ`), the collision fuzz and the existing profiler must be unchanged with
+  multiplayer code compiled in but not started.
+
+## 8. Risks
+
+| risk | mitigation |
+|---|---|
+| the BlocksDS port changes behaviour (frames, timing, gl quirks) | phase 0a parity check against the devkitARM build before any netcode |
+| BlocksDS dswifi's MP timing differs from melonDS's expectations | phase 0b with two instances; worst case hardware-only multiplayer |
+| melonDS's MP path rejects our frames | test at Phase 0 with two instances; document hardware-only testing |
+| wifi library costs more frame time than expected | measure with the existing stage profiler; `WIFI_LOCAL_ONLY` (>100 KB RAM saved); lower the update rate to 15 Hz |
+| interrupt-context callbacks in the NiFi fork | keep handlers to buffer copies + a flag; all work happens in the main loop |
+| two DSes on the same channel as the neighbours' routers | channel scan, fall back 6 → 1 → 11 → 13 |
+| browser `BroadcastChannel` only works in one browser | documented; WebSocket relay for anything else |
+
+## 9. Decisions needed from the user
+
+1. **2 players only, or up to 4?** (2 is much cheaper: direct transfers, one remote actor to draw and interpolate.)
+2. **Web demo:** two tabs on one machine is enough for a demo, or do you want remote play over the internet (needs a
+   small relay, ~50 lines of Worker)?
+3. **Co-op shape:** two characters exploring the same world (the plan above), or something competitive (coins race)?
