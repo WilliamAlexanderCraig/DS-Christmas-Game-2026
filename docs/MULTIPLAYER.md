@@ -256,6 +256,30 @@ why phase 0 exists: each half can kill the plan cheaply, before any game code is
 | two DSes on the same channel as the neighbours' routers | channel scan, fall back 6 → 1 → 11 → 13 |
 | browser `BroadcastChannel` only works in one browser | documented; WebSocket relay for anything else |
 
+## 8b. Playing two tabs as two DSes (the web demo)
+
+The vendored player has a Wi-Fi bridge with a **Local tabs** mode: packets are relayed between tabs of the same page on
+the same browser via `BroadcastChannel("pilas-melonds-wifi")`, no server involved. The ROM now has the front-end for it
+(A one player / X host / B join), so:
+
+1. Open the player twice, in **two windows side by side** (not background tabs: Chrome pauses `requestAnimationFrame` in a
+   hidden tab, and a paused host stops beaconing):
+   `https://williamalexandercraig.github.io/DS-Christmas-Game-2026/player/?rom=../fieldtest.nds`
+2. In **both**: Advanced options -> Wi-Fi -> **Local tabs** -> Connect Wi-Fi. The status must read `local`.
+3. Both boot into the GIFT menu. In one press **[ X ] host a game**, in the other **[ B ] join a game** (or tap the
+   on-screen buttons).
+4. The host HUD shows `mp H wait`, then `mp H link` when the guest arrives; the guest shows `mp C link`. Each screen
+   draws the other player in teal (the guest) and plain (the host).
+
+What can and cannot be checked where:
+* A **remote** game needs the WebSocket mode and a relay: `tools/mp_relay.py` (aiohttp, ~60 lines, broadcasts each binary
+  frame to every other client). **`ws://` is blocked as mixed content on an `https://` page**, so that mode only works if
+  the player is served over `http://` locally, or with a `wss://` relay behind a TLS certificate.
+* This headless test browser cannot run the two-console test end to end: a second tab of the working session never loads
+  the ROM, and a fresh browser profile never starts the emulator loop (fps stays 0), even with `pilas.renderer=webgl2`.
+  The relay itself was verified independently (a binary frame sent by one WebSocket client arrived at the other). The
+  two-tab join therefore still needs a real browser on the user's machine - the game side is ready for it.
+
 ## 9. Decisions needed from the user
 
 1. **2 players only, or up to 4?** (2 is much cheaper: direct transfers, one remote actor to draw and interpolate.)
