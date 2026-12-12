@@ -165,7 +165,7 @@ vertex submit; `fl hud`; and `worst frame` (16.7 ms is one frame). Use it before
 
 ## Scenes: two areas, a doorway, load/unload
 The game has two scenes, `SC_MEADOW` (everything before) and `SC_SNOW` (a 24 x 20 snow yard: textured snow floor, snowy pines, a cottage,
-a snowman, a frozen pond, a Christmas tree with baubles and a star, 19 coins). A stone gateway south of the start (-4, 7) leads
+a snowman, a frozen pond, a Christmas tree with baubles and a star, 19 coins). A stone gateway south of the start (0, 7: turn left from the spawn and walk straight on) leads
 to the yard; the yard's gateway (0, -8) leads back. Walk into the glowing gap.
 
 **What a transition does** (`checkPortal` -> `stepTransition` -> `loadScene`): fade to black over 14 frames with input ignored, wait one
@@ -189,5 +189,5 @@ Angles: 0 = +x, 8192 = +z, 16384 = -x, 24576 = -z.
   collision, culling and the camera loop over every solid each frame (58 boxes cost ~0.5 ms); a much bigger world would need streaming.
   The 2,048-polygon limit is about what is visible at once, so neither culling nor loading changes it.
 * **Checks**: 200 alternating loads ended with 240 KB / 48 KB resident and fully textured scenes (a leak would have failed an upload);
-  collision fuzz 0 bad in 149,940 frames in each scene, the old-rule mutant 166 and 184 bad; a coin-persistence round trip; fade frames photographed.
+  collision fuzz 0 bad in ~150,000 frames in each scene (and 134,580 after the gateway moved), the old-rule mutant 166 and 184 bad; a coin-persistence round trip; fade frames photographed.
 * **Bug found on the way**: `glEnable(GL_TEXTURE_2D)` was inside `npcInit()`; a scene without the girl drew every textured polygon flat white.

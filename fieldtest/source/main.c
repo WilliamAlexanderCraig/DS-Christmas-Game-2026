@@ -164,12 +164,12 @@ static Box boxesA[BX_COUNT] = {                  /* scene A (the meadow) */
     [BX_HILL2]    = { -16.0f, -8.0f, 6.4f, 6.4f, 1.4f, 0.7f, 118, 140,  80, 0 },
     [BX_HILL3]    = { -16.0f, -8.0f, 4.0f, 4.0f, 2.1f, 0.7f, 128, 146,  84, 0 },
     [BX_HILL4]    = { -16.0f, -8.0f, 2.0f, 2.0f, 2.8f, 0.7f, 138, 152,  90, 0 },
-    /* a gateway in a low stone wall, south of the start: walk through the gap to reach the snow yard (see PORTAL_A) */
-    [BX_ARCH_L]   = { -4.95f, 7.0f, 0.5f, 0.5f, 2.4f, 2.4f, 112, 104,  94, 0 },
-    [BX_ARCH_R]   = { -3.05f, 7.0f, 0.5f, 0.5f, 2.4f, 2.4f, 112, 104,  94, 0 },
-    [BX_ARCH_TOP] = { -4.00f, 7.0f, 2.4f, 0.5f, 2.9f, 0.5f, 136, 126, 112, 0 },
-    [BX_ARCH_WL]  = { -6.70f, 7.0f, 3.0f, 0.5f, 2.4f, 2.4f, 138, 130, 116, 0 },
-    [BX_ARCH_WR]  = { -1.30f, 7.0f, 3.0f, 0.5f, 2.4f, 2.4f, 138, 130, 116, 0 },
+    /* a gateway in a low stone wall, south of the start (straight ahead once you turn left): walk through the gap to reach the snow yard */
+    [BX_ARCH_L]   = { -0.95f, 7.0f, 0.5f, 0.5f, 2.4f, 2.4f, 112, 104,  94, 0 },
+    [BX_ARCH_R]   = {  0.95f, 7.0f, 0.5f, 0.5f, 2.4f, 2.4f, 112, 104,  94, 0 },
+    [BX_ARCH_TOP] = {  0.00f, 7.0f, 2.4f, 0.5f, 2.9f, 0.5f, 136, 126, 112, 0 },
+    [BX_ARCH_WL]  = { -2.70f, 7.0f, 3.0f, 0.5f, 2.4f, 2.4f, 138, 130, 116, 0 },
+    [BX_ARCH_WR]  = {  2.70f, 7.0f, 3.0f, 0.5f, 2.4f, 2.4f, 138, 130, 116, 0 },
 };
 #define MAX_BOX  64          /* the biggest solid table of any scene */
 #define MAX_DECO 64          /* ...and of decorative (non-solid) boxes */
@@ -1909,7 +1909,7 @@ static void buildMeadow(void) {
     treeBase = BX_TREE0; treeCount = NTREE; xmasTree = -1;
     addDeco(-16.0f, -8.0f, 0.18f, 0.18f, 6.2f, 3.4f, 226, 220, 200);                             /* the flag on the hill: pole */
     addDeco(-16.0f, -7.55f, 0.06f, 0.9f, 6.2f, 0.7f, 200, 50, 50);                               /* and a red pennant */
-    portal = (Portal){ -4.0f, 7.0f, 0.70f, 0.45f, SC_SNOW, 0.0f, -6.2f, 8192, 240, 190, 90 };       /* arrive facing +z */
+    portal = (Portal){ 0.0f, 7.0f, 0.70f, 0.45f, SC_SNOW, 0.0f, -6.2f, 8192, 240, 190, 90 };       /* arrive facing +z */
     boundsX0 = -25.0f; boundsX1 = 14.0f; boundsZ0 = -17.0f; boundsZ1 = 17.0f;
     doorAabb();
 }
@@ -1967,7 +1967,7 @@ static void buildSnow(void) {
     addDeco(9.2f, 3.6f, 0.7f, 0.7f, 4.4f, 1.2f, 120, 84, 72);                                                                        /* chimney */
     addDeco(4.97f, 2.5f, 0.08f, 1.0f, 1.9f, 1.9f, 86, 52, 34);                                                                       /* door */
     addDeco(4.97f, 1.1f, 0.08f, 0.8f, 1.9f, 0.7f, 250, 204, 96); addDeco(4.97f, 3.9f, 0.08f, 0.8f, 1.9f, 0.7f, 250, 204, 96);      /* lit windows */
-    portal = (Portal){ 0.0f, -8.0f, 0.70f, 0.45f, SC_MEADOW, -4.0f, 5.2f, 24576, 110, 190, 240 };
+    portal = (Portal){ 0.0f, -8.0f, 0.70f, 0.45f, SC_MEADOW, 0.0f, 5.2f, 24576, 110, 190, 240 };
     boundsX0 = -11.0f; boundsX1 = 11.0f; boundsZ0 = -9.0f; boundsZ1 = 9.0f;
 }
 
