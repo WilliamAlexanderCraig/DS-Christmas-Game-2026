@@ -179,14 +179,14 @@ Angles: 0 = +x, 8192 = +z, 16384 = -x, 24576 = -z.
 |---|---|---|
 | texture VRAM resident | 240 KB (girl 128, water 64, grass 32, tree 16) | 48 KB (snow 32, pine 16) |
 | load time (fade hides it) | 331 ms | 48 ms |
-| solids / decoration boxes | 54 / 40 | 38 / ~35 |
+| solids / decoration boxes | 58 / 38 | 32 / 49 |
 | sprint profile, worst frame | 10.5 ms | 7.4 - 7.5 ms |
 
 * **Is scene loading needed, or is culling enough?** Culling (back-face, frustum) only decides what the GPU draws; it frees no memory
   and does not stop code looping over everything. At this size culling is enough for speed: 60 fps in both scenes. What forces scene
   loading is **texture VRAM**: 256 KB is mapped for textures (banks A+B; C is the sub-screen console) and the meadow already uses 240 KB (94%),
   so the yard's textures cannot be resident alongside it (288 KB). Main RAM is not the limit (1.06 of 4 MB). CPU is the third reason:
-  collision, culling and the camera loop over every solid each frame (54 boxes cost ~0.5 ms); a much bigger world would need streaming.
+  collision, culling and the camera loop over every solid each frame (58 boxes cost ~0.5 ms); a much bigger world would need streaming.
   The 2,048-polygon limit is about what is visible at once, so neither culling nor loading changes it.
 * **Checks**: 200 alternating loads ended with 240 KB / 48 KB resident and fully textured scenes (a leak would have failed an upload);
   collision fuzz 0 bad in 149,940 frames in each scene, the old-rule mutant 166 and 184 bad; a coin-persistence round trip; fade frames photographed.
