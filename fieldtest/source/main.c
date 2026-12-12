@@ -431,6 +431,8 @@ static Peer guest;                      /* drawn from the last state that arrive
 static Net  mpNet;                      /* the session (idle until a link exists) */
 static int  mpOn;                       /* a multiplayer session is running */
 static int  guestCoins;                 /* coins the other player picked up (host decides) */
+static int  bootMenu = 1;               /* the A/X/B choice on boot */
+static int  hudReset;                   /* ask hudUpdate to redraw the static text */
 
 
 #define ENEMY_HOME_X (-3.0f)
@@ -2099,7 +2101,7 @@ static void drawHud(void) {
     static u32 lastKey[HUD_NROWS];
     static u32 valid;
     static int cursor;
-    if (frame == 1) { hudStatic(); valid = 0; }
+    if (frame == 1 || hudReset) { hudStatic(); valid = 0; hudReset = 0; }
     int budget = HUD_ROWS_PER_FRAME;
     for (int n = 0; n < HUD_NROWS && budget; n++) {
         int r = (cursor + n) % HUD_NROWS;
@@ -2504,6 +2506,38 @@ static int stepTransition(void) {                             /* returns 1 if th
 }
 
 /* ---- main --------------------------------------------------------------------*/
+/* ---- the boot choice ---------------------------------------------------------
+   A, X or B decides what this console is: alone, the host of a two-player game, or a guest. The
+   touch zones for [X] [A] [B] are the same keys, so it works with a stylus too. */
+static void menuStep(void) {
+    static u32 prev;
+    static int drawn;
+    u32 pr = keys & ~prev;
+    prev = keys;
+    if (!drawn) {
+        consoleClear();
+        iprintf("\x1b[1;1H\x1b[37m      GIFT       ");
+        iprintf("\x1b[3;1H\x1b[33m[ A ]  one player");
+        iprintf("\x1b[5;1H\x1b[33m[ X ]  host a game");
+        iprintf("\x1b[7;1H\x1b[33m[ B ]  join a game");
+        iprintf("\x1b[10;1H\x1b[36m(touch the buttons  ");
+        iprintf("\x1b[11;1H\x1b[36m too)               ");
+        drawn = 1;
+    }
+    if (pr & KEY_A) bootMenu = 0;
+    else if (pr & KEY_X) { mpBegin(NET_ROLE_HOST, nifiLink()); bootMenu = 0; }
+    else if (pr & KEY_B) { mpBegin(NET_ROLE_CLIENT, nifiLink()); bootMenu = 0; }
+    if (!bootMenu) { consoleClear(); hudReset = 1; return; }
+
+    /* the world behind the menu: camera settles, nothing simulates */
+    glMatrixMode(GL_MODELVIEW);
+    glLoadIdentity();
+    applyCamera();
+    glClearDepth(0x7FFF);
+    drawScene();
+    glFlush(0);
+}
+
 int main(void) {
     videoSetMode(MODE_0_3D);
     vramSetBankA(VRAM_A_TEXTURE);
@@ -2541,6 +2575,9 @@ int main(void) {
     loadScene(SCRIPT_START_SCENE, sceneSpawn[SCRIPT_START_SCENE][0], sceneSpawn[SCRIPT_START_SCENE][1], (int)sceneSpawn[SCRIPT_START_SCENE][2]);
 
     say("B near things | X to fight", 180);
+#ifdef SCRIPT_FREEZE_AT
+    bootMenu = 0;                              /* scripted builds drive the game directly */
+#endif
 
     while (1) {
         swiWaitForVBlank();
@@ -2549,6 +2586,7 @@ int main(void) {
         profMark(-1);
 
         readInput();
+        if (bootMenu) { menuStep(); continue; }
         if (stepTransition()) continue;                   /* the frame the new scene was built: nothing to draw yet */
 #ifdef SCRIPT_FUZZ
         for (int k = 0; k < SCRIPT_FUZZ; k++) fuzzStep();
