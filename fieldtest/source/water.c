@@ -7,6 +7,7 @@
     "caustic" lines where two waves cancel (|a+b| near 0), which is what makes it read as water.
 ---------------------------------------------------------------------------------*/
 #include <nds.h>
+#include "texstat.h"
 #include "water.h"
 
 #define WS 64
@@ -52,6 +53,7 @@ void waterInit(void) {
         if (!glTexImage2D(0, 0, GL_RGBA, TEXTURE_SIZE_64, TEXTURE_SIZE_64, 0,
                           GL_TEXTURE_WRAP_S | GL_TEXTURE_WRAP_T | TEXGEN_TEXCOORD, pix))
             ok = 0;
+        else texBytes += WS * WS * 2;
     }
     glBindTexture(0, 0);
 }

@@ -3,6 +3,7 @@
 ---------------------------------------------------------------------------------*/
 #include <nds.h>
 #include "tree.h"
+#include "texstat.h"
 
 #define TW 64
 #define TH 128
@@ -39,16 +40,23 @@ static void block(int x0, int x1, int y0, int y1, int r, int g, int b, int leafy
     }
 }
 
-void treeInit(void) {
+void treeInit(int theme) {
     for (int i = 0; i < TW * TH; i++) pix[i] = 0;             /* bit 15 clear = transparent */
     /* rows count from the TOP of the image: world height y -> row (4.9 - y) * 26.1 */
-    block(25, 39, 58, 128, 92, 62, 40, 0);                    /* trunk  0..2.7 */
-    block(2, 62, 24, 58, 44, 92, 48, 1);                     /* crown  2.7..4.0, 2.3 wide */
-    block(14, 50, 0, 24, 58, 116, 62, 1);                     /* top    4.0..4.9, 1.4 wide */
+    if (theme == 1) {                                         /* a snowy pine: dark crown, snow-covered top (matches the 3D one) */
+        block(25, 39, 58, 128, 88, 62, 44, 0);
+        block(2, 62, 24, 58, 30, 80, 62, 1);
+        block(14, 50, 0, 24, 206, 224, 232, 1);
+    } else {
+        block(25, 39, 58, 128, 92, 62, 40, 0);                /* trunk  0..2.7 */
+        block(2, 62, 24, 58, 44, 92, 48, 1);                  /* crown  2.7..4.0, 2.3 wide */
+        block(14, 50, 0, 24, 58, 116, 62, 1);                 /* top    4.0..4.9, 1.4 wide */
+    }
     glGenTextures(1, &tex);
     glBindTexture(0, tex);
     ok = glTexImage2D(0, 0, GL_RGBA, TEXTURE_SIZE_64, TEXTURE_SIZE_128, 0, TEXGEN_TEXCOORD, pix);
     glBindTexture(0, 0);
+    if (ok) texBytes += TW * TH * 2;
 }
 
 int treeOk(void) { return ok; }

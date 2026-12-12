@@ -162,3 +162,32 @@ vertex submit; `fl hud`; and `worst frame` (16.7 ms is one frame). Use it before
   `glEnable(GL_BLEND)` is on**: without it the "see-through" crown was an opaque slab filling the screen.
 * **Crate friction**: a crate on a surface keeps `ITEM_FRICTION 0.90` of its speed per frame. Thrown from the same spot it used to slide
   12.5 units (to the hedge, 364 frames); now 2.75 units in total and stops 54 frames (0.9 s) after release.
+
+## Scenes: two areas, a doorway, load/unload
+The game has two scenes, `SC_MEADOW` (everything before) and `SC_SNOW` (a 24 x 20 snow yard: textured snow floor, snowy pines, a cottage,
+a snowman, a frozen pond, a Christmas tree with baubles and a star, 19 coins). A stone gateway south of the start (-4, 7) leads
+to the yard; the yard's gateway (0, -8) leads back. Walk into the glowing gap.
+
+**What a transition does** (`checkPortal` -> `stepTransition` -> `loadScene`): fade to black over 14 frames with input ignored, wait one
+vblank so the GPU is idle, save the old scene's coins, `glResetTextures()` (frees ALL texture memory), build the new scene's solid table,
+decoration and coins, upload only its textures, put the player at the other gateway, fade in. A scene is data: a solid table, decoration, a coin table,
+a spawn, one `Portal` (trigger rectangle + destination + arrival pose), a texture set. The meadow's door, platform, water, villager, shrine and enemy are guarded
+by `inMeadow()`. The crate is one object: carried, it comes with you; otherwise it stays in the scene it is in. Collected coins stay collected (per-scene snapshot).
+Angles: 0 = +x, 8192 = +z, 16384 = -x, 24576 = -z.
+
+| | meadow | snow yard |
+|---|---|---|
+| texture VRAM resident | 240 KB (girl 128, water 64, grass 32, tree 16) | 48 KB (snow 32, pine 16) |
+| load time (fade hides it) | 331 ms | 48 ms |
+| solids / decoration boxes | 54 / 40 | 38 / ~35 |
+| sprint profile, worst frame | 10.5 ms | 7.4 - 7.5 ms |
+
+* **Is scene loading needed, or is culling enough?** Culling (back-face, frustum) only decides what the GPU draws; it frees no memory
+  and does not stop code looping over everything. At this size culling is enough for speed: 60 fps in both scenes. What forces scene
+  loading is **texture VRAM**: 256 KB is mapped for textures (banks A+B; C is the sub-screen console) and the meadow already uses 240 KB (94%),
+  so the yard's textures cannot be resident alongside it (288 KB). Main RAM is not the limit (1.06 of 4 MB). CPU is the third reason:
+  collision, culling and the camera loop over every solid each frame (54 boxes cost ~0.5 ms); a much bigger world would need streaming.
+  The 2,048-polygon limit is about what is visible at once, so neither culling nor loading changes it.
+* **Checks**: 200 alternating loads ended with 240 KB / 48 KB resident and fully textured scenes (a leak would have failed an upload);
+  collision fuzz 0 bad in 149,940 frames in each scene, the old-rule mutant 166 and 184 bad; a coin-persistence round trip; fade frames photographed.
+* **Bug found on the way**: `glEnable(GL_TEXTURE_2D)` was inside `npcInit()`; a scene without the girl drew every textured polygon flat white.

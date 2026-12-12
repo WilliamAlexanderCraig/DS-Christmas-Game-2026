@@ -8,7 +8,7 @@
 #define TREE_SPRITE_W 2.45f      /* world width of the quad; 64 texels, so 26 texels per unit like the grass */
 #define TREE_SPRITE_H 4.90f
 
-void treeInit(void);             /* after glInit; paints + uploads the texture */
+void treeInit(int theme);        /* paints + uploads the texture; theme 0 = green tree, 1 = snowy pine */
 int  treeOk(void);               /* 0 if the texture did not fit in VRAM: every tree stays 3D */
 
 /* draw a batch: begin once (rx, rz = the camera's horizontal RIGHT vector, 4.12), then one call per tree

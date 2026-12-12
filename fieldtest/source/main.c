@@ -27,6 +27,7 @@
 #include "water.h"
 #include "grass.h"
 #include "tree.h"
+#include "texstat.h"
 #include "gait.h"
 
 /* ---- tuning ------------------------------------------------------------------*/
@@ -82,6 +83,7 @@ typedef struct {
 #define BF_TREE   8          /* a tree trunk: drawn by drawTrees() (3D up close, a sprite far away) */
 
 #define NROCK 7              /* scattered boulders (solid) */
+#define MAX_TREES 24         /* the most trunks any scene has */
 #define NTREE 18             /* trees: a solid trunk here, a decorative crown in deco[] */
 
 enum {
@@ -92,6 +94,7 @@ enum {
     BX_VILLAGER, BX_SHRINE,                                    /* invisible colliders for the two talkers */
     BX_HEDGE_N, BX_HEDGE_S, BX_HEDGE_W,                        /* the meadow's walls: too tall to jump */
     BX_HILL1, BX_HILL2, BX_HILL3, BX_HILL4,                    /* a terraced hill, each tier 0.7 high (one jump) */
+    BX_ARCH_L, BX_ARCH_R, BX_ARCH_TOP, BX_ARCH_WL, BX_ARCH_WR,   /* the stone gateway to the snow yard */
     BX_ROCK0,
     BX_TREE0 = BX_ROCK0 + NROCK,
     BX_COUNT = BX_TREE0 + NTREE
@@ -116,7 +119,7 @@ static int   doorEverOpened;
 #define PLAT_X0      9.5f          /* the platform's path: centre +- 0.6 along x */
 #define PLAT_SWING   0.6f
 
-static Box boxes[BX_COUNT] = {
+static Box boxesA[BX_COUNT] = {                  /* scene A (the meadow) */
     /* ground */
     [BX_GROUND]   = { -10.25f, 0.0f, 31.5f, 36.0f, 0.0f, 0.5f,  96, 112,  88, BF_GRASS },   /* the meadow: x -26..5.5, z -18..18 */
     /* stepping blocks up to a ledge */
@@ -161,8 +164,19 @@ static Box boxes[BX_COUNT] = {
     [BX_HILL2]    = { -16.0f, -8.0f, 6.4f, 6.4f, 1.4f, 0.7f, 118, 140,  80, 0 },
     [BX_HILL3]    = { -16.0f, -8.0f, 4.0f, 4.0f, 2.1f, 0.7f, 128, 146,  84, 0 },
     [BX_HILL4]    = { -16.0f, -8.0f, 2.0f, 2.0f, 2.8f, 0.7f, 138, 152,  90, 0 },
+    /* a gateway in a low stone wall, south of the start: walk through the gap to reach the snow yard (see PORTAL_A) */
+    [BX_ARCH_L]   = { -4.95f, 7.0f, 0.5f, 0.5f, 2.4f, 2.4f, 112, 104,  94, 0 },
+    [BX_ARCH_R]   = { -3.05f, 7.0f, 0.5f, 0.5f, 2.4f, 2.4f, 112, 104,  94, 0 },
+    [BX_ARCH_TOP] = { -4.00f, 7.0f, 2.4f, 0.5f, 2.9f, 0.5f, 136, 126, 112, 0 },
+    [BX_ARCH_WL]  = { -6.70f, 7.0f, 3.0f, 0.5f, 2.4f, 2.4f, 138, 130, 116, 0 },
+    [BX_ARCH_WR]  = { -1.30f, 7.0f, 3.0f, 0.5f, 2.4f, 2.4f, 138, 130, 116, 0 },
 };
-#define NBOX BX_COUNT
+#define MAX_BOX  64          /* the biggest solid table of any scene */
+#define MAX_DECO 64          /* ...and of decorative (non-solid) boxes */
+static Box boxesB[MAX_BOX];                      /* scene B (the snow yard) is filled in by buildSnow() */
+static Box *boxes = boxesA;                      /* the LIVE table: whichever scene is loaded */
+static int nbox = BX_COUNT;
+#define NBOX nbox
 
 /* ---- fixed-point world boxes -----------------------------------------------------------------------
    The DS has no FPU: each float add/multiply/compare is a library call (30-100 cycles). Culling and
@@ -171,10 +185,10 @@ static Box boxes[BX_COUNT] = {
      cx cz hw hd top bot : footprint and extent, 8.8 fixed (1/256 unit) - used by the culling tests
      tx ty tz sx sy sz   : the matrix translate/scale, 20.12 fixed (libnds f32)
      col[6]              : the six face colours, already shaded and packed to RGB15. */
-static Box deco[2 * NTREE + 3];           /* tree crowns and the flag: no collision */
+static Box deco[MAX_DECO];           /* tree crowns, the flag, trims: no collision */
 static int ndeco;
 typedef struct { s32 cx, cz, hw, hd, top, bot, tx, ty, tz, sx, sy, sz; u16 col[6]; } BoxFx;
-static BoxFx bfx[BX_COUNT], dfx[2 * NTREE + 3];
+static BoxFx bfx[MAX_BOX], dfx[MAX_DECO];
 
 static s32 q8(float v)  { return (s32)(v * 256.0f  + (v < 0.0f ? -0.5f : 0.5f)); }
 static s32 q12(float v) { return (s32)(v * 4096.0f + (v < 0.0f ? -0.5f : 0.5f)); }
@@ -259,7 +273,7 @@ static int overlapsBox(const Box *b, float x, float y, float z) {
    at every probe (several per frame) was the dominant cost, so the boxes within reach of the player
    are listed once per frame (updateWorld) and the hit tests walk only that list. 2 units is more
    than any single frame can move the player (or a platform can carry them). */
-static int nearIdx[BX_COUNT], nearN;
+static int nearIdx[MAX_BOX], nearN;
 static void buildNear(float x, float z) {
     nearN = 0;
     const s32 X = q8(x), Z = q8(z), R = 2 * 256;
@@ -367,6 +381,26 @@ static float ix, iy, iz, ivx, ivy, ivz;
 static float dbgX0, dbgZ0; static int dbgRelFrame, dbgStopFrame;      /* the crate's last throw, for the HUD (SCRIPT_DEBUG_ITEM) */
 static int held, itemRest;
 
+/* ---- scenes ------------------------------------------------------------------------------------------------
+   A scene is: a solid table (boxes[]), decorative boxes, coins, a spawn point, one doorway to the other scene, and
+   the textures it needs. Only ONE is resident. Walking through a doorway fades out, saves this scene's coins,
+   frees ALL texture memory (glResetTextures), builds the other scene and uploads only its textures. */
+enum { SC_MEADOW, SC_SNOW, SC_COUNT };
+static int scene = SC_MEADOW;
+static int sceneLive;                            /* 0 until the first loadScene(): nothing to save yet */
+static int treeBase, treeCount;                  /* this scene's tree trunks: boxes[treeBase .. treeBase+treeCount) */
+typedef struct { float x, z, hw, hd; int dest; float ax, az; int ayaw; u8 r, g, b; } Portal;
+static Portal portal;                            /* this scene's doorway: trigger rectangle + where it leads */
+static float spawnX, spawnZ; static int spawnYaw;
+static float boundsX0, boundsX1, boundsZ0, boundsZ1;       /* the walkable rectangle (the fuzzer drops the player in it) */
+static int itemScene = SC_MEADOW;                /* which scene the crate is in (carried = wherever you are) */
+#define itemHere()  (held || itemScene == scene)
+#define inMeadow()  (scene == SC_MEADOW)
+static int trans, transT;                        /* 0 none, 1 fading out, 2 loading, 3 fading in */
+#define TRANS_FRAMES 14
+static u32 loadTicks;                            /* how long the last scene build took (32.7 kHz ticks) */
+u32 texBytes;                                    /* texture VRAM resident, see texstat.h */
+
 static float nx, nz;
 static int   nyaw;
 static int talkTimer, talkLine;
@@ -409,10 +443,10 @@ static void say(const char *s, int frames) {
 }
 
 static void respawn(void) {
-    px = 0.0f; py = 0.0f; pz = 0.0f;
-    vy = 0.0f; yawI = 16384; faceTarget = 16384; grounded = 1; jumpsLeft = 2;    /* facing west, out over the meadow */
+    px = spawnX; py = 0.0f; pz = spawnZ;
+    vy = 0.0f; yawI = spawnYaw; faceTarget = spawnYaw; grounded = 1; jumpsLeft = 2;    /* facing into the scene */
     hp = MAX_HP; invuln = 60; standBox = -1;
-    camX = px; camY = py; camZ = pz; camYawI = camYawGoal = yawI;
+    camX = px; camY = py; camZ = pz; camYawI = camYawGoal = yawI; camDist = CAM_DIST;
     walkPhase = 0.0f; walkBlend = 0; runPhase = 0.0f; sprintBlend = 0; sprintLatch = 0; latchMoved = 0; stillFrames = 0;
     airState = AIR_NONE; airT = 0; airBlend = 0; fadeW = 0; skelSetFade(0);
     throwing = 0; throwT = 0; throwReleaseNow = 0; attackPending = 0; skelSetOverlay(NULL, 0, 0);
@@ -421,7 +455,7 @@ static void respawn(void) {
 static void resetItem(void) {
     ix = 0.2f; iy = 0.2f; iz = -1.2f;
     ivx = ivy = ivz = 0.0f;
-    held = 0; itemRest = 0;
+    held = 0; itemRest = 0; itemScene = SC_MEADOW;      /* a lost crate comes back to its home in the meadow */
 }
 
 /* ---- input -------------------------------------------------------------------*/
@@ -614,6 +648,7 @@ static void pushPlayer(float dx, float dz) { moveAxis(dx, 0.0f); moveAxis(0.0f, 
    moved; anything it moves into is pushed along instead of ending up inside it. */
 static void updateWorld(void) {
     buildNear(px, pz);
+    if (!inMeadow()) return;                                   /* the door and the moving platform only exist in the meadow */
     if (doorState == 1 || doorState == 3) {
         /* swing, eased at both ends. If the leaf would sweep into the player it simply stalls
            where it is (like a door with someone in the way) instead of pushing or lifting them */
@@ -776,7 +811,7 @@ static void updatePlayer(void) {
 
     animUpdate(jumpedNow, !landedNow);
 
-    if (standBox == BX_GOAL) goalReached = 1;
+    if (inMeadow() && standBox == BX_GOAL) goalReached = 1;
     if (invuln) invuln--;
 }
 
@@ -815,6 +850,7 @@ static int itemBlocked(float x, float y, float z) {
 }
 
 static void updateItem(void) {
+    if (!itemHere()) return;                                   /* the crate is in the other scene */
     if (held) {
         /* ride the hand bone, so the crate swings with the walk instead of
            hovering at a fixed height */
@@ -890,14 +926,14 @@ static void updateVillager(void) {
 
 /* what the villager says depends on what you have done so far */
 static const char *villagerLine(int n) {
-    static const char *a[] = { "Hi! That east door is stuck.", "Try B right up against it.", "The shard guards some coins.", "Coins lie all over the west." };
+    static const char *a[] = { "Hi! That east door is stuck.", "Try B right up against it.", "The shard guards some coins.", "Coins lie all over the west.", "A stone gateway stands south of here." };
     static const char *b[] = { "It dropped coins! Grab them.", "Then try the east door." };
     static const char *c[] = { "Ride the orange platform.", "Then climb the blocks." };
     static const char *d[] = { "You made it up there!", "Quite the view, isn't it?" };
     if (goalReached)                       return d[n % 2];
     if (doorEverOpened)                    return c[n % 2];
     if (everKilled || coinCount > 0)       return b[n % 2];
-    return a[n % 4];
+    return a[n % 5];
 }
 
 /* ---- coins -------------------------------------------------------------------*/
@@ -1012,7 +1048,8 @@ static int interactTarget(void) {
     float best = 1e9f, d;
     int tgt = IT_NONE;
     d = dist2(px, pz, ix, iz);
-    if (d < INTERACT_R * INTERACT_R && d < best) { best = d; tgt = IT_CRATE; }
+    if (itemHere() && d < INTERACT_R * INTERACT_R && d < best) { best = d; tgt = IT_CRATE; }
+    if (!inMeadow()) return tgt;                      /* the door, the villager and the shrine are in the meadow */
     if (doorState == 0 || doorState == 2) {          /* idle, so it can be used from either side */
         float d1 = dist2(px, pz, DOOR_X - 0.55f, 0.0f), d2 = dist2(px, pz, DOOR_X + 0.55f, 0.0f);
         d = d1 < d2 ? d1 : d2;
@@ -1061,6 +1098,7 @@ static void doUse(void) {
 /* X plays the same swing as the throw; the hit is decided at the release frame, when the
    arm is passing through, using where you and the enemy are THEN. */
 static void resolveAttack(void) {
+    if (!inMeadow()) { attackPending = 0; return; }           /* the only enemy lives in the meadow */
     if (estate != 0) { say("nothing to fight", 50); return; }
     if (dist2(px, pz, ex, ez) < 1.3f * 1.3f) {
         float fx = (float)cosLerp(yawI) / 4096.0f;
@@ -1311,7 +1349,7 @@ static void drawBoxFx(const BoxFx *f, int mask) {
 /* decorative solids that nothing collides with: the flag on the hill (tree crowns are drawn by drawTrees) */
 static void drawDeco(void) {
     const s32 R = 17 * 256;
-    for (int i = 2 * NTREE; i < ndeco; i++) {
+    for (int i = 2 * treeCount; i < ndeco; i++) {
         const BoxFx *f = &dfx[i];
         s32 dx = f->cx - vCx, dz = f->cz - vCz;
         if (dx * dx + dz * dz > R * R) continue;
@@ -1324,20 +1362,21 @@ static void drawDeco(void) {
 /* Trees. Close to the camera: the 3D tree (trunk + crown + top, up to 9 quads). Farther than TREE_LOD_DIST:
    one textured quad that always faces the camera (tree.c). A crown that sits between the camera and the
    player would hide them now the camera looks down, so those crowns are drawn see-through (alpha 9/31). */
+static int xmasTree;                                         /* defined with the scene builders */
 static void drawTrees(void) {
     const s32 R17 = 17 * 256, LOD = (s32)(TREE_LOD_DIST * 256.0f);
     const int sprites = treeOk();
-    int farL[NTREE], nFar = 0, nearL[NTREE], nNear = 0, fadeL[NTREE], nFade = 0;
+    int farL[MAX_TREES], nFar = 0, nearL[MAX_TREES], nNear = 0, fadeL[MAX_TREES], nFade = 0;
     const s32 ux = vCx - vEx, uz = vCz - vEz;                     /* eye -> player, ground plane */
     const s64 L2 = (s64)ux * ux + (s64)uz * uz;
     const s32 dropToTarget = q8(CAM_HEIGHT - 0.95f), fadeR = q8(TREE_FADE_R);
-    for (int i = 0; i < NTREE; i++) {
-        const BoxFx *t = &bfx[BX_TREE0 + i];
+    for (int i = 0; i < treeCount; i++) {
+        const BoxFx *t = &bfx[treeBase + i];
         s32 dx = t->cx - vCx, dz = t->cz - vCz;
         if (dx * dx + dz * dz > R17 * R17) continue;
         if (!fxAabbIn(t->cx, 627, t->cz, 307, 627, 307)) continue;           /* the whole tree: 2.4 wide, 4.9 high */
         s32 ex = t->cx - vEx, ey = 627 - vEy, ez = t->cz - vEz;
-        if (sprites && ex * ex + ey * ey + ez * ez > LOD * LOD) { farL[nFar++] = i; continue; }
+        if (sprites && i != xmasTree && ex * ex + ey * ey + ez * ez > LOD * LOD) { farL[nFar++] = i; continue; }
         nearL[nNear++] = i;
         /* Does the line of sight (eye -> player) pass close to this tree at crown height? Take the point of the
            segment nearest the trunk (t = 0 at the eye .. 256 at the player); if it is within TREE_FADE_R of the trunk and
@@ -1353,7 +1392,7 @@ static void drawTrees(void) {
         const int i = nearL[k];
         int fade = 0;
         for (int j = 0; j < nFade; j++) if (fadeL[j] == i) fade = 1;
-        const BoxFx *t = &bfx[BX_TREE0 + i];
+        const BoxFx *t = &bfx[treeBase + i];
         int m = fxFaces(t);
         if (m) drawBoxFx(t, m);
         if (fade) continue;                                                    /* crowns of faded trees come last */
@@ -1366,7 +1405,7 @@ static void drawTrees(void) {
         for (int k = 0; k < nFar; k++) {
             const int i = farL[k];
             const int v = 27 + (i * 5) % 5;                                    /* a little brightness variety */
-            treeBillboard(bfx[BX_TREE0 + i].tx, bfx[BX_TREE0 + i].tz, RGB15(v, v, v));
+            treeBillboard(bfx[treeBase + i].tx, bfx[treeBase + i].tz, RGB15(v, v, v));
         }
         treeBillboardsEnd();
     }
@@ -1403,7 +1442,7 @@ static void drawWorldBoxes(void) {
         }
         drawBoxFx(f, mask);
     }
-    if (inView(DOOR_X, 0.0f, 1.6f)) drawDoor();
+    if (inMeadow() && inView(DOOR_X, 0.0f, 1.6f)) drawDoor();
     drawTrees();
     drawDeco();
 }
@@ -1450,18 +1489,30 @@ static void drawCoins(void) {
     }
 }
 
+/* the doorway's curtain: a translucent, softly pulsing panel in the gap, so it reads as "a way through" */
+static void drawPortal(void) {
+    if (!inView(portal.x, portal.z, 1.6f)) return;
+    int pulse = (int)sinLerp((frame * 400) & 32767) / 512;                 /* -8 .. 8 */
+    Box b = { portal.x, portal.z, portal.hw * 2.0f, 0.08f, 2.4f, 2.4f,
+              (u8)(portal.r + pulse * 3), (u8)(portal.g + pulse * 3), (u8)(portal.b + pulse * 3), 0 };
+    glPolyFmt(POLY_ALPHA(13) | POLY_CULL_NONE | POLY_ID(2));
+    drawBox(&b);
+    glPolyFmt(POLY_ALPHA(31) | POLY_CULL_BACK | POLY_ID(0));
+}
+
 static void drawScene(void) {
     drawWorldBoxes();
     profMark(PF_WORLD);
-    if (inView((WATER_X0 + WATER_X1) * 0.5f, 0.0f, 3.9f))
-        waterDraw(WATER_X0, WATER_X1, WATER_Z0, WATER_Z1, WATER_Y, frame);
-
-    if (inView(ix, iz, 0.4f)) drawItem();
-    if (inView(nx, nz, 0.6f)) drawShrine();
-    if (inView(vnx, vnz, 0.6f)) drawVillager();
-
-    if (inView(ex, ez, 0.6f)) drawEnemy();
+    if (inMeadow()) {
+        if (inView((WATER_X0 + WATER_X1) * 0.5f, 0.0f, 3.9f))
+            waterDraw(WATER_X0, WATER_X1, WATER_Z0, WATER_Z1, WATER_Y, frame);
+        if (inView(nx, nz, 0.6f)) drawShrine();
+        if (inView(vnx, vnz, 0.6f)) drawVillager();
+        if (inView(ex, ez, 0.6f)) drawEnemy();
+    }
+    if (itemHere() && inView(ix, iz, 0.4f)) drawItem();
     drawCoins();
+    drawPortal();
 
     profMark(PF_OTHER);
     drawCharacter(px, py, pz, yawI, &curMix, 256, 256, 256);
@@ -1483,7 +1534,7 @@ static void applyCamera(void) {
         const s32 CX = q8(camX), CZ = q8(camZ), CY0 = q8(camY + 0.95f), CY1 = q8(camY + CAM_HEIGHT);
         const s32 FX = cosLerp(camYawI), FZ = sinLerp(camYawI);                       /* 4.12 */
         const s32 REACH = q8(CAM_DIST + 0.5f), BOOM = q8(CAM_DIST), PAD = 64;          /* 0.25 */
-        int camIdx[BX_COUNT], camN = 0;                   /* the solids the boom could possibly touch */
+        int camIdx[MAX_BOX], camN = 0;                   /* the solids the boom could possibly touch */
         for (int i = 0; i < NBOX; i++) {
             if (boxes[i].flags & BF_HIDDEN) continue;
             const BoxFx *f = &bfx[i];
@@ -1567,6 +1618,7 @@ static u32 hudKey(int r) {
     case 0:  return (u32)hp | ((u32)ehp << 4) | ((u32)(estate == 0) << 8);
     case 1:  return (u32)coinCount;
     case 13: case 15: case 16: case 18: return (u32)profWorstShow * 977u + profShow[PF_UPD] + profShow[PF_WORLD] * 7u + profShow[PF_PLAYER] * 13u + profBuildShow;
+    case 4: case 5: return texBytes * 7u + (u32)scene * 131u + loadTicks;
     case 14: return (sprintBlend > 2048 || sprintLatch) ? 1u : 0u;
     case 17: promptNow = promptText(); return ((u32)(uintptr_t)promptNow) * 31u + (talkTimer ? 1u : 0u) + msgSerial * 7919u;
     case 19: return (u32)(uintptr_t)animName;
@@ -1574,7 +1626,7 @@ static u32 hudKey(int r) {
     case 21: return (u32)(frame >> 2);                    /* position: 15 times a second */
     case 22: return (u32)goalReached | ((u32)doorEverOpened << 1) | ((u32)(everKilled || coinCount) << 2);
     case 23: return (u32)gameFps;
-#if defined(SCRIPT_FUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM)
+#if defined(SCRIPT_FUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM) || defined(SCRIPT_DEBUG_TRANS)
     case 2: case 3: return (u32)(frame >> 2);
 #endif
     default: return 0;
@@ -1593,6 +1645,8 @@ static void hudPrint(int r) {
         break;
     case 1:  iprintf("\x1b[1;1H\x1b[33mcoins %-5d", coinCount); break;
     case 13: iprintf("\x1b[13;1H\x1b[37mu%d.%d c%d.%d w%d.%d o%d.%d ", T10(profShow[PF_UPD]), T10(profShow[PF_CAM]), T10(profShow[PF_WORLD]), T10(profShow[PF_OTHER])); break;
+    case 4:  iprintf("\x1b[4;19H\x1b[37mtex %3dK  ", (int)(texBytes >> 10)); break;
+    case 5:  iprintf("\x1b[5;19H\x1b[37m%s ld %3dms", scene == SC_MEADOW ? "A" : "B", (int)(loadTicks * 1000u / 32728u)); break;
     case 14: iprintf(sprintBlend > 2048 || sprintLatch ? "\x1b[14;19H\x1b[32m[ Y ]\x1b[39m sprint*" : "\x1b[14;19H\x1b[35m[ Y ]\x1b[39m sprint "); break;
     case 15: iprintf("\x1b[15;1H\x1b[37mplr %d.%d bld %d.%d sub %d.%d ", T10(profShow[PF_PLAYER]), T10(profBuildShow), T10(profSubShow)); break;
     case 16: iprintf("\x1b[16;1H\x1b[37mfl %d.%d hud %d.%d   ", T10(profShow[PF_FLUSH]), T10(profShow[PF_HUD])); break;
@@ -1617,7 +1671,7 @@ static void hudPrint(int r) {
         iprintf("\x1b[K");
         break;
     case 22:
-        iprintf("\x1b[22;1H\x1b[37m %-30s", goalReached ? "obj: you made it up here!"
+        iprintf("\x1b[22;1H\x1b[37m %-30s", !inMeadow() ? "obj: the arch leads home" : goalReached ? "obj: you made it up here!"
                                 : doorEverOpened ? "obj: cross the pit, climb up"
                                 : (everKilled || coinCount) ? "obj: open the east door (B)"
                                 : "obj: beat the shard (X)");
@@ -1626,6 +1680,8 @@ static void hudPrint(int r) {
 #ifdef SCRIPT_DEBUG_DOOR
     case 2:  iprintf("\x1b[2;1H\x1b[37mdoor s%d t%3d ang%6d y%d  ", doorState, (int)(doorT * 100.0f), doorAng, (int)(py * 100.0f)); break;
     case 3:  iprintf("\x1b[3;1H\x1b[37mwater %s tex frame %d ", waterOk() ? "ok" : "FAILED", (frame / 6) % WATER_FRAMES); break;
+#elif defined(SCRIPT_DEBUG_TRANS)
+    case 3:  iprintf("\x1b[3;1H\x1b[37mtrans %d t%2d sc%d f%3d  ", trans, transT, scene, frame); break;
 #elif defined(SCRIPT_DEBUG_ITEM)
     case 2: {
         float dd = (ix - dbgX0) * (ix - dbgX0) + (iz - dbgZ0) * (iz - dbgZ0);
@@ -1647,7 +1703,7 @@ static void drawHud(void) {
     for (int n = 0; n < HUD_NROWS && budget; n++) {
         int r = (cursor + n) % HUD_NROWS;
         u32 k = hudKey(r);
-        if (k == 0 && !(valid & (1u << r)) && (r < 13 && r > 1 && r != 2 && r != 3)) continue;   /* no dynamic content on static rows */
+        if (k == 0 && !(valid & (1u << r)) && (r < 13 && r > 1 && r != 2 && r != 3 && r != 4 && r != 5)) continue;   /* no dynamic content on static rows */
         if ((valid & (1u << r)) && k == lastKey[r]) continue;
         lastKey[r] = k; valid |= 1u << r;
         hudPrint(r);
@@ -1690,14 +1746,16 @@ static void fpsTick(void) {
 static int fuzzHold, fuzzMove, fuzzSprint;
 static void fuzzStep(void) {
     if (fuzzFrames % 900 == 0) {
-        px = -25.0f + (float)(rnd16() % 3900) * 0.01f;
-        pz = -17.0f + (float)(rnd16() % 3400) * 0.01f;
+        px = boundsX0 + (float)(rnd16() % (int)((boundsX1 - boundsX0) * 100.0f)) * 0.01f;
+        pz = boundsZ0 + (float)(rnd16() % (int)((boundsZ1 - boundsZ0) * 100.0f)) * 0.01f;
         py = 3.5f; vy = 0.0f;
         int open = (int)((fuzzFrames / 900) & 1);
-        doorState = open ? 2 : 0; doorT = open ? 1.0f : 0.0f; doorSign = (rnd16() & 1) ? 1 : -1;
-        doorAng = open ? doorSign * 8192 : 0; doorAabb();
+        if (inMeadow()) {
+            doorState = open ? 2 : 0; doorT = open ? 1.0f : 0.0f; doorSign = (rnd16() & 1) ? 1 : -1;
+            doorAng = open ? doorSign * 8192 : 0; doorAabb();
+        }
     }
-    if (fuzzFrames % 120 == 60) {                            /* keep it swinging, both ways */
+    if (inMeadow() && fuzzFrames % 120 == 60) {                            /* keep it swinging, both ways */
         if (doorState == 0) { doorSign = (rnd16() & 1) ? 1 : -1; doorState = 1; }
         else if (doorState == 2) doorState = 3;
     }
@@ -1706,7 +1764,7 @@ static void fuzzStep(void) {
         fuzzMove = (rnd16() % 4) != 0;
         fuzzSprint = rnd16() & 1;
         if (rnd16() & 1) {                                   /* aim at something solid */
-            const Box *tb = &boxes[rnd16() % BX_COUNT];
+            const Box *tb = &boxes[rnd16() % nbox];
             camYawI = camYawGoal = angleOf(tb->cx - px, tb->cz - pz);
         } else camYawI = camYawGoal = rnd16() & 32767;
     }
@@ -1781,9 +1839,60 @@ static const float meadowCoin[][3] = {
     {-16.00f, 2.80f, -8.00f}
 };
 
-/* Fill in the parts of the meadow that come from the tables above: boulders and tree trunks are
-   solids in boxes[]; tree crowns, the flag and the coins are not solid. */
-static void initMeadow(void) {
+static const float snowTree[][2] = {
+    {-9.50f, -4.00f},
+    {-10.00f, 0.00f},
+    {-9.00f, 4.50f},
+    {-10.00f, 8.00f},
+    {-5.50f, 8.20f},
+    {-1.00f, 7.50f},
+    {3.50f, 8.50f},
+    {9.50f, 7.50f},
+    {10.50f, -1.50f},
+    {6.00f, -5.50f},
+    {-6.50f, -6.00f},
+    {-6.00f, -1.00f},
+    {0.00f, 3.80f}
+};
+static const float snowCoin[][2] = {
+    {0.00f, -5.00f},
+    {0.00f, -3.80f},
+    {0.60f, -2.60f},
+    {1.80f, -1.60f},
+    {3.40f, -1.20f},
+    {5.00f, -1.00f},
+    {6.40f, -1.00f},
+    {-2.60f, 0.20f},
+    {-3.40f, 1.80f},
+    {-3.20f, 3.60f},
+    {-2.20f, 5.00f},
+    {-0.20f, 5.80f},
+    {3.60f, 6.20f},
+    {5.40f, 6.20f},
+    {7.20f, -3.50f},
+    {8.60f, -3.20f},
+    {-8.00f, 6.50f},
+    {-7.20f, 0.90f},
+    {-7.60f, -2.20f}
+};
+
+/* ---- building a scene ------------------------------------------------------------------------------ */
+static int xmasTree = -1;
+static Coin savedCoins[SC_COUNT][MAX_COINS];                /* a scene's coins as you left them */
+static u8 sceneVisited[SC_COUNT];
+static const float sceneSpawn[SC_COUNT][3] = { { 0.0f, 0.0f, 16384.0f }, { 0.0f, -6.2f, 8192.0f } };   /* x, z, yaw: 0 = +x, 8192 = +z, 16384 = -x, 24576 = -z */
+
+static void addDeco(float cx, float cz, float w, float d, float top, float h, int r, int g, int b) {
+    if (ndeco < MAX_DECO) deco[ndeco++] = (Box){ cx, cz, w, d, top, h, (u8)r, (u8)g, (u8)b, 0 };
+}
+static int addBox(int *n, float cx, float cz, float w, float d, float top, float h, int r, int g, int b, int flags) {
+    boxesB[*n] = (Box){ cx, cz, w, d, top, h, (u8)r, (u8)g, (u8)b, (u8)flags };
+    return (*n)++;
+}
+
+/* scene A: the meadow. Rocks, tree trunks, crowns and the flag are filled in here; everything else is in the static table. */
+static void buildMeadow(void) {
+    boxes = boxesA; nbox = BX_COUNT;
     for (int i = 0; i < NROCK; i++) {
         Box *b = &boxes[BX_ROCK0 + i];
         u8 g = (u8)(118 + (i * 17) % 28);
@@ -1794,14 +1903,152 @@ static void initMeadow(void) {
         float x = treePos[i][0], z = treePos[i][1];
         boxes[BX_TREE0 + i] = (Box){ x, z, 0.55f, 0.55f, 2.7f, 2.7f, 104, 72, 46, BF_TREE };         /* trunk: solid */
         float k = (float)((i * 7) % 5) * 0.05f;                                                 /* a little variety */
-        deco[ndeco++] = (Box){ x, z, 2.3f, 2.3f, 4.0f, 1.3f, (u8)(52 + k * 80), (u8)(118 + k * 60), (u8)(62), 0 };   /* crown */
-        deco[ndeco++] = (Box){ x, z, 1.4f, 1.4f, 4.9f, 0.9f, (u8)(66 + k * 80), (u8)(138 + k * 60), (u8)(74), 0 };   /* top */
+        addDeco(x, z, 2.3f, 2.3f, 4.0f, 1.3f, 52 + k * 80, 118 + k * 60, 62);                    /* crown */
+        addDeco(x, z, 1.4f, 1.4f, 4.9f, 0.9f, 66 + k * 80, 138 + k * 60, 74);                    /* top */
     }
-    /* a flag on the hill: pole and a red pennant */
-    deco[ndeco++] = (Box){ -16.0f, -8.0f, 0.18f, 0.18f, 6.2f, 3.4f, 226, 220, 200, 0 };
-    deco[ndeco++] = (Box){ -16.0f, -7.55f, 0.06f, 0.9f, 6.2f, 0.7f, 200, 50, 50, 0 };
-    for (int i = 0; i < (int)(sizeof(meadowCoin) / sizeof(meadowCoin[0])); i++)
-        spawnCoin(meadowCoin[i][0], meadowCoin[i][1] + COIN_H, meadowCoin[i][2], 0, 0, 0, 1);
+    treeBase = BX_TREE0; treeCount = NTREE; xmasTree = -1;
+    addDeco(-16.0f, -8.0f, 0.18f, 0.18f, 6.2f, 3.4f, 226, 220, 200);                             /* the flag on the hill: pole */
+    addDeco(-16.0f, -7.55f, 0.06f, 0.9f, 6.2f, 0.7f, 200, 50, 50);                               /* and a red pennant */
+    portal = (Portal){ -4.0f, 7.0f, 0.70f, 0.45f, SC_SNOW, 0.0f, -6.2f, 8192, 240, 190, 90 };       /* arrive facing +z */
+    boundsX0 = -25.0f; boundsX1 = 14.0f; boundsZ0 = -17.0f; boundsZ1 = 17.0f;
+    doorAabb();
+}
+
+/* scene B: the snow yard (24 x 20), filled in at run time into boxesB. */
+static void buildSnow(void) {
+    int n = 0;
+    boxes = boxesB;
+    addBox(&n, 0.0f, 0.0f, 24.0f, 20.0f, 0.0f, 0.5f, 200, 210, 226, BF_GRASS);                  /* the snow floor (textured) */
+    addBox(&n, 0.0f, -10.3f, 24.6f, 0.6f, 2.4f, 2.4f, 176, 184, 200, 0);                         /* boundary walls: too tall to jump */
+    addBox(&n, 0.0f,  10.3f, 24.6f, 0.6f, 2.4f, 2.4f, 176, 184, 200, 0);
+    addBox(&n, -12.3f, 0.0f, 0.6f, 21.2f, 2.4f, 2.4f, 176, 184, 200, 0);
+    addBox(&n,  12.3f, 0.0f, 0.6f, 21.2f, 2.4f, 2.4f, 176, 184, 200, 0);
+    addBox(&n, -0.95f, -8.0f, 0.5f, 0.5f, 2.4f, 2.4f, 150, 152, 168, 0);                         /* the gateway back: posts, lintel, wall */
+    addBox(&n,  0.95f, -8.0f, 0.5f, 0.5f, 2.4f, 2.4f, 150, 152, 168, 0);
+    addBox(&n,  0.00f, -8.0f, 2.4f, 0.5f, 2.9f, 0.5f, 170, 172, 188, 0);
+    addBox(&n, -2.70f, -8.0f, 3.0f, 0.5f, 2.4f, 2.4f, 182, 190, 206, 0);
+    addBox(&n,  2.70f, -8.0f, 3.0f, 0.5f, 2.4f, 2.4f, 182, 190, 206, 0);
+    addBox(&n, 7.5f, 2.5f, 5.0f, 4.0f, 2.6f, 2.6f, 140, 92, 62, 0);                              /* the cottage */
+    addBox(&n, -5.0f, 3.0f, 1.2f, 1.2f, 0.90f, 0.90f, 238, 242, 250, 0);                         /* a snowman: three stacked solids */
+    addBox(&n, -5.0f, 3.0f, 0.9f, 0.9f, 1.55f, 0.65f, 240, 244, 252, 0);
+    addBox(&n, -5.0f, 3.0f, 0.65f, 0.65f, 2.10f, 0.55f, 244, 247, 254, 0);
+    addBox(&n,  0.8f, 1.2f, 4.0f, 3.0f, 0.06f, 0.06f, 150, 190, 224, 0);                         /* a frozen pond: a thin slab you can walk on */
+    addBox(&n, -3.0f, -3.2f, 1.4f, 1.2f, 0.80f, 0.80f, 206, 212, 226, 0);                         /* snowy boulders */
+    addBox(&n,  2.5f,  5.5f, 1.2f, 1.2f, 0.60f, 0.60f, 206, 212, 226, 0);
+    addBox(&n, -9.0f, -7.0f, 1.6f, 1.3f, 0.95f, 0.95f, 200, 206, 220, 0);
+    addBox(&n, 10.0f, -6.0f, 1.3f, 1.3f, 0.70f, 0.70f, 206, 212, 226, 0);
+    treeBase = n; treeCount = (int)(sizeof(snowTree) / sizeof(snowTree[0])); xmasTree = treeCount - 1;
+    ndeco = 0;
+    for (int i = 0; i < treeCount; i++) {
+        float x = snowTree[i][0], z = snowTree[i][1], k = (float)((i * 7) % 5) * 0.05f;
+        addBox(&n, x, z, 0.55f, 0.55f, 2.7f, 2.7f, 88, 62, 44, BF_TREE);
+        addDeco(x, z, 2.3f, 2.3f, 4.0f, 1.3f, 30 + k * 40, 80 + k * 40, 62);                      /* dark pine crown */
+        addDeco(x, z, 1.4f, 1.4f, 4.9f, 0.9f, 206, 224, 232);                                       /* snow-covered top */
+    }
+    nbox = n;
+    { /* the Christmas tree (the last one): baubles on the crown, a star on top. Each row: dx, dz, y, colour */
+      static const float bo[][4] = { {-0.5f,-1.20f,3.2f,0}, {0.4f,-1.20f,3.7f,1}, {-0.1f,-1.20f,2.9f,2}, {0.7f,-1.20f,2.8f,3},
+                                     {-1.20f,-0.4f,3.4f,1}, {-1.20f,0.5f,3.0f,0}, {1.20f,-0.3f,3.6f,2}, {1.20f,0.6f,3.1f,3},
+                                     {-0.9f,-0.9f,4.1f,2}, {0.9f,-0.8f,4.1f,0}, {0.0f,0.95f,4.1f,1} };
+      static const u8 bc[4][3] = { {226, 40, 44}, {244, 206, 70}, {70, 112, 236}, {240, 120, 190} };
+      const float tx = snowTree[xmasTree][0], tz = snowTree[xmasTree][1];
+      for (int i = 0; i < (int)(sizeof(bo) / sizeof(bo[0])); i++) {
+          const u8 *c = bc[(int)bo[i][3]];
+          addDeco(tx + bo[i][0], tz + bo[i][1], 0.2f, 0.2f, bo[i][2] + 0.1f, 0.2f, c[0], c[1], c[2]);
+      }
+      addDeco(tx, tz, 0.34f, 0.34f, 5.3f, 0.36f, 255, 224, 90);                                     /* the star */
+    }
+    /* the snowman's face and the cottage's trim: decoration only */
+    addDeco(-5.0f, 3.0f, 0.70f, 0.70f, 2.45f, 0.30f, 34, 32, 44);  addDeco(-5.0f, 3.0f, 0.95f, 0.95f, 2.15f, 0.08f, 34, 32, 44);   /* hat */
+    addDeco(-5.0f, 2.60f, 0.10f, 0.26f, 1.85f, 0.10f, 240, 130, 30);                                                                 /* nose */
+    addDeco(-5.15f, 2.68f, 0.10f, 0.10f, 2.0f, 0.10f, 30, 30, 34); addDeco(-4.85f, 2.68f, 0.10f, 0.10f, 2.0f, 0.10f, 30, 30, 34);   /* eyes */
+    addDeco(-5.0f, 3.0f, 0.80f, 0.80f, 1.62f, 0.12f, 200, 40, 50);                                                                   /* scarf */
+    addDeco(7.5f, 2.5f, 5.8f, 4.8f, 3.5f, 0.9f, 236, 240, 248);                                                                      /* snowy roof */
+    addDeco(9.2f, 3.6f, 0.7f, 0.7f, 4.4f, 1.2f, 120, 84, 72);                                                                        /* chimney */
+    addDeco(4.97f, 2.5f, 0.08f, 1.0f, 1.9f, 1.9f, 86, 52, 34);                                                                       /* door */
+    addDeco(4.97f, 1.1f, 0.08f, 0.8f, 1.9f, 0.7f, 250, 204, 96); addDeco(4.97f, 3.9f, 0.08f, 0.8f, 1.9f, 0.7f, 250, 204, 96);      /* lit windows */
+    portal = (Portal){ 0.0f, -8.0f, 0.70f, 0.45f, SC_MEADOW, -4.0f, 5.2f, 24576, 110, 190, 240 };
+    boundsX0 = -11.0f; boundsX1 = 11.0f; boundsZ0 = -9.0f; boundsZ1 = 9.0f;
+}
+
+/* Unload the current scene and load `id`; the player appears at (ax, az) facing ayaw. Everything that is scene-specific is
+   rebuilt from scratch: the solid table, the decoration, the coins and ALL of texture VRAM. */
+static void loadScene(int id, float ax, float az, int ayaw) {
+    u32 t0 = fpsTicks();
+    if (sceneLive) {                                         /* remember what was collected here */
+        memcpy(savedCoins[scene], coins, sizeof(coins));
+        sceneVisited[scene] = 1;
+    }
+    if (held) itemScene = id;                                /* a carried crate comes with you */
+    glResetTextures();                                       /* free every texture and palette ... */
+    texBytes = 0;
+    scene = id; sceneLive = 1;
+    if (id == SC_MEADOW) { npcInit(); waterInit(); grassInit(0); treeInit(0); buildMeadow(); }     /* ... and upload only this scene's */
+#ifdef DBG_B_THEME0
+    else                 { grassInit(0); treeInit(1); buildSnow(); }
+#else
+    else                 { grassInit(1); treeInit(1); buildSnow(); }
+#endif
+    if (id == SC_MEADOW) glClearColor(20, 24, 40, 31); else glClearColor(44, 58, 90, 31);
+    fxBuildAll();
+    if (sceneVisited[id]) memcpy(coins, savedCoins[id], sizeof(coins));
+    else {
+        memset(coins, 0, sizeof(coins));
+        if (id == SC_MEADOW) {
+            for (int i = 0; i < (int)(sizeof(meadowCoin) / sizeof(meadowCoin[0])); i++)
+                spawnCoin(meadowCoin[i][0], meadowCoin[i][1] + COIN_H, meadowCoin[i][2], 0, 0, 0, 1);
+            spawnCoin(13.3f, 1.8f + COIN_H, 1.2f, 0, 0, 0, 1);            /* three coins on the goal ledge, for the climb */
+            spawnCoin(13.9f, 1.8f + COIN_H, 1.8f, 0, 0, 0, 1);
+            spawnCoin(13.3f, 1.8f + COIN_H, 2.4f, 0, 0, 0, 1);
+        } else {
+            for (int i = 0; i < (int)(sizeof(snowCoin) / sizeof(snowCoin[0])); i++)
+                spawnCoin(snowCoin[i][0], COIN_H, snowCoin[i][1], 0, 0, 0, 1);
+        }
+    }
+    spawnX = sceneSpawn[id][0]; spawnZ = sceneSpawn[id][1]; spawnYaw = (int)sceneSpawn[id][2];
+    px = ax; pz = az; py = 0.0f; vy = 0.0f; standBox = -1; grounded = 1; jumpsLeft = 2;
+    yawI = faceTarget = camYawI = camYawGoal = ayaw;
+    camX = px; camY = py; camZ = pz; camDist = CAM_DIST;
+    buildNear(px, pz);
+    loadTicks = fpsTicks() - t0;
+}
+
+/* Walking into the doorway starts a transition: fade to black, load, fade in. Input is ignored while the screen fades. */
+static int tDest, tYaw; static float tX, tZ;
+#ifdef SCRIPT_PINGPONG
+static int pingCount;
+#endif
+static void checkPortal(void) {
+    if (trans || py > 1.2f) return;
+    float dx = px - portal.x, dz = pz - portal.z;
+    if (dx < 0.0f) dx = -dx;
+    if (dz < 0.0f) dz = -dz;
+    if (dx < portal.hw && dz < portal.hd) {
+        trans = 1; transT = 0;
+        tDest = portal.dest; tX = portal.ax; tZ = portal.az; tYaw = portal.ayaw;
+    }
+}
+static int stepTransition(void) {                             /* returns 1 if this frame should be skipped entirely */
+    if (!trans) return 0;
+#ifdef SCRIPT_FREEZE_AT
+    if (frame > SCRIPT_FREEZE_AT) return 0;                   /* test builds: freeze the fade too, to photograph it */
+#endif
+    keys = 0; tMoving = 0;
+    if (trans == 1) {
+        setBrightness(3, -((++transT * 16) / TRANS_FRAMES));
+        if (transT >= TRANS_FRAMES) trans = 2;
+        return 0;
+    }
+    if (trans == 2) {
+        swiWaitForVBlank();                                   /* let the GPU finish its last frame before VRAM is rewritten */
+        loadScene(tDest, tX, tZ, tYaw);
+        trans = 3; transT = 0;
+        say(scene == SC_MEADOW ? "back in the meadow" : "the snow yard", 90);
+        return 1;
+    }
+    setBrightness(3, -(16 - (++transT * 16) / TRANS_FRAMES));
+    if (transT >= TRANS_FRAMES) { trans = 0; setBrightness(3, 0); }
+    return 0;
 }
 
 /* ---- main --------------------------------------------------------------------*/
@@ -1812,11 +2059,9 @@ int main(void) {
 
     glInit();
     skelInit();
-    npcInit();
-    waterInit();
-    grassInit();
-    treeInit();
+    /* textures are uploaded by loadScene(): only the current scene's are ever resident */
     glEnable(GL_ANTIALIAS);
+    glEnable(GL_TEXTURE_2D);             /* was only done inside npcInit(): a scene without the girl drew every textured polygon flat white */
     glEnable(GL_BLEND);                  /* without this the DS ignores polygon alpha (the see-through tree crowns) */
     glClearColor(20, 24, 40, 31);
     glClearPolyID(63);
@@ -1838,13 +2083,10 @@ int main(void) {
     nx = -1.6f; nz = -1.0f; nyaw = 16384;
     ex = ENEMY_HOME_X; ez = ENEMY_HOME_Z; ey = 0.0f; evy = 0.0f;
     vnyaw = angleOf(DOOR_X - vnx, 0.0f - vnz);
-    doorAabb();
-    initMeadow();
-    fxBuildAll();
-    /* three coins on the goal ledge, for the climb */
-    spawnCoin(13.3f, 1.8f + COIN_H, 1.2f, 0, 0, 0, 1);
-    spawnCoin(13.9f, 1.8f + COIN_H, 1.8f, 0, 0, 0, 1);
-    spawnCoin(13.3f, 1.8f + COIN_H, 2.4f, 0, 0, 0, 1);
+#ifndef SCRIPT_START_SCENE
+#define SCRIPT_START_SCENE SC_MEADOW
+#endif
+    loadScene(SCRIPT_START_SCENE, sceneSpawn[SCRIPT_START_SCENE][0], sceneSpawn[SCRIPT_START_SCENE][1], (int)sceneSpawn[SCRIPT_START_SCENE][2]);
 
     say("B near things | X to fight", 180);
 
@@ -1855,6 +2097,7 @@ int main(void) {
         profMark(-1);
 
         readInput();
+        if (stepTransition()) continue;                   /* the frame the new scene was built: nothing to draw yet */
 #ifdef SCRIPT_FUZZ
         for (int k = 0; k < SCRIPT_FUZZ; k++) fuzzStep();
 #endif
@@ -1910,6 +2153,16 @@ int main(void) {
 #ifdef SCRIPT_FWD_FROM
             if (frame >= SCRIPT_FWD_FROM && frame < SCRIPT_FWD_TO) keys |= KEY_UP;
 #endif
+#ifdef SCRIPT_FWD2_FROM
+            if (frame >= SCRIPT_FWD2_FROM && frame < SCRIPT_FWD2_TO) keys |= KEY_UP;
+#endif
+#ifdef SCRIPT_PINGPONG       /* load A and B alternately, every 12 frames, with no fade: a texture leak would make an upload fail */
+            if (frame >= 10 && frame % 12 == 0 && frame < SCRIPT_PINGPONG) {
+                int id = ((frame / 12) & 1) ? SC_SNOW : SC_MEADOW;
+                loadScene(id, sceneSpawn[id][0], sceneSpawn[id][1], (int)sceneSpawn[id][2]);
+                pingCount++;
+            }
+#endif
 #ifdef SCRIPT_WALK_FROM
             if (frame >= SCRIPT_WALK_FROM && frame < SCRIPT_WALK_TO) keys |= KEY_DOWN;
 #endif
@@ -1928,10 +2181,9 @@ int main(void) {
             if (attackPending) resolveAttack();
             else if (held) releaseCrate();
         }
-        updateNpc();
-        updateVillager();
-        updateEnemy();
+        if (inMeadow()) { updateNpc(); updateVillager(); updateEnemy(); }
         updateCoins();
+        checkPortal();
 
         if (pressed & KEY_B) doUse();
         if (pressed & KEY_X) doAttack();

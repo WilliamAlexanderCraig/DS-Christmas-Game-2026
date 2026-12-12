@@ -10,6 +10,7 @@
     so the world boxes and the vertex-coloured player are unaffected.
 ---------------------------------------------------------------------------------*/
 #include <nds.h>
+#include "texstat.h"
 #include "npc.h"
 
 #ifndef NPC_CULL
@@ -29,6 +30,7 @@ void npcInit(void) {
     glBindTexture(0, texId);
     glTexImage2D(0, 0, GL_RGBA, TEXTURE_SIZE_256, TEXTURE_SIZE_256, 0, TEXGEN_TEXCOORD, npc_tex_bin);
     glBindTexture(0, 0);
+    texBytes += 256 * 256 * 2;
 }
 
 void npcDraw(int tick) {
