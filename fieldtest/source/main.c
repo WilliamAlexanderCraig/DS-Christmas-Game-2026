@@ -2407,7 +2407,9 @@ int main(void) {
             if (frame % 100 == 10) keys |= KEY_B;                 /* ... and throw it again */
             if (frame % 100 < 25) keys |= KEY_DOWN; else if (frame % 100 >= 50 && frame % 100 < 75) keys |= KEY_UP;
 #endif
+#ifdef SCRIPT_JUMP1_AT
             if (frame == SCRIPT_JUMP1_AT) keys |= KEY_A;
+#endif
 #ifdef SCRIPT_TELE_AT
             if (frame == SCRIPT_TELE_AT) { px = SCRIPT_TX; py = SCRIPT_TY; pz = SCRIPT_TZ; vy = 0.0f;
 #ifdef SCRIPT_ENEMY_X
