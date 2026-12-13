@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob: https://raw.githubusercontent.com https://avatars.githubusercontent.com; connect-src 'self' https://api.github.com http://127.0.0.1:* http://localhost:*; frame-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Playtest &amp; report — Christmas 2026</title>
+<link rel="stylesheet" href="./bugs.css?v=202612131635">
+</head>
+<body>
+<header class="top">
+  <a class="back" href="../">&larr; Christmas 2026</a>
+  <h1>Playtest &amp; report</h1>
+  <nav>
+    <a href="../duo/">Two consoles</a>
+    <a id="repoLink" href="https://github.com/WilliamAlexanderCraig/DS-Christmas-Game-2026/issues" rel="noopener">All issues on GitHub</a>
+  </nav>
+</header>
+
+<main class="layout">
+  <section class="play" aria-label="The game">
+    <div class="playbar">
+      <span id="buildInfo" class="build">build: checking&hellip;</span>
+      <button type="button" id="reloadGame" class="ghost" title="Fetch the newest ROM and restart the game">&#8635; Reload latest build</button>
+    </div>
+    <iframe id="game" title="The game, running in the browser" src="../player/?rom=../fieldtest.nds" allow="gamepad; autoplay; fullscreen"></iframe>
+    <p class="hint">Play, and when something is wrong write it down on the right without leaving the page. <strong>Capture</strong> grabs what the game is showing at that moment.</p>
+  </section>
+
+  <section class="side">
+    <div class="tabs" role="tablist" aria-label="Report or browse">
+      <button type="button" role="tab" id="tab-report" aria-controls="panel-report" aria-selected="true">Report</button>
+      <button type="button" role="tab" id="tab-list" aria-controls="panel-list" aria-selected="false">Problems <span id="count" class="count"></span></button>
+    </div>
+
+    <div id="panel-report" role="tabpanel" aria-labelledby="tab-report">
+      <form id="form" autocomplete="off" novalidate>
+        <fieldset class="types">
+          <legend>What is it?</legend>
+          <label class="card"><input type="radio" name="type" value="bug" checked><span><b>Bug</b><small>something is broken</small></span></label>
+          <label class="card"><input type="radio" name="type" value="problem"><span><b>Problem</b><small>feels off or confusing</small></span></label>
+          <label class="card"><input type="radio" name="type" value="feature"><span><b>Feature</b><small>I would like&hellip;</small></span></label>
+        </fieldset>
+
+        <label class="field">Title
+          <input id="title" name="title" maxlength="120" placeholder="One line: what went wrong?" required>
+        </label>
+        <div id="dupes" class="dupes" hidden></div>
+
+        <label class="field"><span id="whatLabel">What happened</span>
+          <textarea id="what" name="what" rows="4" maxlength="5000" placeholder="What did you see?" required></textarea>
+        </label>
+        <label class="field" id="stepsField">Steps to reproduce <em>(optional)</em>
+          <textarea id="steps" name="steps" rows="3" maxlength="3000" placeholder="1. Walk to the gateway&#10;2. Jump twice&#10;3. ..."></textarea>
+        </label>
+        <label class="field">What did you expect? <em>(optional)</em>
+          <textarea id="expected" name="expected" rows="2" maxlength="2000"></textarea>
+        </label>
+
+        <div class="row">
+          <label class="field">Where did it happen?
+            <select id="where" name="where">
+              <option value="single">Single-player page (browser)</option>
+              <option value="duo">Two-console page (browser)</option>
+              <option value="ds">Real DS (flashcart)</option>
+              <option value="other">Somewhere else</option>
+            </select>
+          </label>
+          <label class="field">Priority
+            <select id="priority" name="priority">
+              <option value="low">Low</option>
+              <option value="normal" selected>Normal</option>
+              <option value="high">High</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="shot">
+          <button type="button" id="capture" class="ghost">Capture the game now</button>
+          <button type="button" id="dropShot" class="ghost" hidden>Remove</button>
+          <img id="shotPreview" alt="Captured screenshot of the game" hidden>
+        </div>
+
+        <label class="check"><input type="checkbox" id="agent" checked> Let the background agent work on this</label>
+
+        <div class="actions">
+          <button type="submit" id="save" class="primary">Save to the repo</button>
+          <a id="prefill" class="button" target="_blank" rel="noopener">Open pre-filled on GitHub</a>
+        </div>
+        <p id="msg" class="msg" role="status" aria-live="polite"></p>
+      </form>
+
+      <div id="result" class="result" hidden>
+        <h2>Saved</h2>
+        <p id="resultText"></p>
+        <p><button type="button" id="another" class="primary">Report another</button></p>
+      </div>
+
+      <details id="connect" class="connect">
+        <summary id="connectSummary">Connect GitHub to save with one click</summary>
+        <p>Pasting a token lets this page file the issue for you. Without one, <em>Open pre-filled on GitHub</em> does the same in two clicks.</p>
+        <ol>
+          <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">create a fine-grained token</a>.</li>
+          <li><b>Only select repositories</b> &rarr; this repo. Permissions: <b>Issues: Read and write</b>. Add <b>Contents: Read and write</b> only if you want screenshots saved (they go to a <code>report-assets</code> branch).</li>
+          <li>Paste it below. It stays in this browser only and goes to <code>api.github.com</code> and nowhere else.</li>
+        </ol>
+        <div class="row">
+          <input id="token" type="password" placeholder="github_pat_&hellip;" autocomplete="off" spellcheck="false">
+          <button type="button" id="connectBtn" class="ghost">Connect</button>
+        </div>
+        <label class="check"><input type="checkbox" id="remember" checked> Remember on this device</label>
+        <p><button type="button" id="forget" class="ghost" hidden>Forget the token</button></p>
+        <p id="connectMsg" class="msg" role="status" aria-live="polite"></p>
+      </details>
+    </div>
+
+    <div id="panel-list" role="tabpanel" aria-labelledby="tab-list" hidden>
+      <div class="filters" id="filters" role="group" aria-label="Filter">
+        <button type="button" data-f="active" aria-pressed="true">Active</button>
+        <button type="button" data-f="shipped" aria-pressed="false">Shipped</button>
+        <button type="button" data-f="all" aria-pressed="false">All</button>
+        <button type="button" id="refresh" class="ghost">&#8635;</button>
+      </div>
+      <ul id="issues" class="issues"></ul>
+      <p id="listMsg" class="msg" role="status" aria-live="polite"></p>
+    </div>
+  </section>
+</main>
+<noscript><p style="padding:20px">This page needs JavaScript. You can still <a href="https://github.com/WilliamAlexanderCraig/DS-Christmas-Game-2026/issues/new">file an issue on GitHub</a>.</p></noscript>
+<script type="module" src="./bugs.js?v=202612131635"></script>
+</body>
+</html>

@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Play the latest build and report from the playtest page
+    url: https://williamalexandercraig.github.io/DS-Christmas-Game-2026/bugs/
+    about: The game runs on the left and the form is on the right, with the build number and a screenshot attached for you.

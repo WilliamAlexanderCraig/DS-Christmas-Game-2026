@@ -1,0 +1,52 @@
+[
+ {
+  "name": "bug",
+  "color": "d73a4a",
+  "description": "Something is broken"
+ },
+ {
+  "name": "problem",
+  "color": "d4c5f9",
+  "description": "Feels wrong or off, but not clearly a bug"
+ },
+ {
+  "name": "enhancement",
+  "color": "a2eeef",
+  "description": "A feature request"
+ },
+ {
+  "name": "from-bug-page",
+  "color": "0e8a16",
+  "description": "Filed from the playtest bug page"
+ },
+ {
+  "name": "agent:ready",
+  "color": "1f6feb",
+  "description": "Queued for the background agent"
+ },
+ {
+  "name": "agent:working",
+  "color": "fbca04",
+  "description": "The agent has a branch open for this"
+ },
+ {
+  "name": "agent:blocked",
+  "color": "b60205",
+  "description": "The agent could not finish; a person is needed"
+ },
+ {
+  "name": "needs-info",
+  "color": "d876e3",
+  "description": "Waiting for more detail from the reporter"
+ },
+ {
+  "name": "priority:high",
+  "color": "b60205",
+  "description": "Do this first"
+ },
+ {
+  "name": "priority:low",
+  "color": "c5def5",
+  "description": "Whenever there is time"
+ }
+]
