@@ -23,6 +23,7 @@
 #include <nds.h>
 #include <stdio.h>
 #include "skeleton.h"
+#include "anim.h"
 #include "npc.h"
 #include "water.h"
 #include "grass.h"
@@ -39,7 +40,6 @@
 #define JUMP_IMPULSE 0.130f
 #define WALK_SPEED   0.030f  /* ~1.8 units/sec at 60fps */
 #define SPRINT_SPEED 0.050f  /* ~3.0 units/sec: 1.67x. Ramps in/out over ~10 frames (SPRINT_RAMP) */
-#define SPRINT_RAMP  410
 #define CAM_DIST     3.6f     /* camera distance behind the player, along the ground */
 #define CAM_HEIGHT   4.6f     /* and height above their feet: looks down at ~45 degrees (was 2.05 high, ~13 degrees) */
 #define CAM_FOLLOW_XZ 0.12f   /* how much of the gap to the player the camera closes each frame (a lerp: was 0.25) */
@@ -354,35 +354,27 @@ static void profMark(int k) {
     }
 }
 static int jumpsLeft = 2;       /* double jump: ground + one mid-air */
-static float walkPhase;
-static int walkBlend;
-static float runPhase;           /* the run cycle, distance-driven like the walk */
-static int sprintBlend;          /* 0 walking .. 4096 sprinting: eases speed AND the walk->run cross-fade */
-static int sprintDir;            /* +1 while sprinting is wanted, else -1 */
 static int sprintLatch;          /* touch: tapping [Y] latches sprint on/off (single-touch screen) */
 static int stillFrames;          /* how long we have not been moving; clears the latch */
 static int latchMoved;           /* the latch has been used to move: only then does stopping release it */
 static int prevTouchY;
 
 /* ---- animation state ------------------------------------------------------------
+   The state machine itself (gait phases, walk/sprint blends, the jump layer, the swing clock) is anim.c, shared with the
+   remote player so both screens run the same clips at the same moment. This file only turns it into a pose.
    The pose is a layered mix (see skeleton.c): locomotion = idle <-> walk by walkBlend,
    and the air layer sits on top of it. Idle and the jump loop are time-driven, walk
    is distance-driven so the feet stay planted. */
-enum { AIR_NONE, AIR_START, AIR_LOOP, AIR_LAND };
-#define JUMP_START_FRAMES  16      /* Jump_Start plays once over this many game frames  */
-#define JUMP_LAND_FRAMES   30      /* Jump_Land plays once, its tail faded into walking */
 #define FADE_FRAMES         5      /* cross-fade length when a clip is switched discretely */
-static int   airState, airT, airBlend, fadeW;
-static float idlePhase, airLoopPhase;
+static Anim pa;                    /* the local player's animation state */
+static int  fadeW;
 
 /* throw: the pack's overhand Throw, mirrored to the left (carrying) hand and played as
    an upper-body offset over walk/idle/jump. B starts it; the crate leaves the hand on
    THROW_RELEASE_FRAME, when the hand is swinging through (clip phase ~0.37). */
-#define THROW_FRAMES         40    /* whole throw, game frames (clip played ~1.6x) */
-#define THROW_RELEASE_FRAME  15
-#define THROW_RAMP            5    /* ease the offset in: the trimmed clip starts mid wind-up */
-static int throwing, throwT, throwReleaseNow;
+static int throwReleaseNow;
 static int attackPending;        /* the current swing is an attack: it lands on the release frame */
+
 static SkelMix curMix;
 static const char *animName = "idle";
 
@@ -428,6 +420,9 @@ static Coin coins[MAX_COINS];
 static int coinCount;
 /* ---- the other player --------------------------------------------------------*/
 static Peer guest;                      /* drawn from the last state that arrived */
+static Anim  ga;                        /* the remote player's animation state (same state machine as the local one) */
+static int   guestSeq = -1, guestFlags, guestAnimLive;
+static float guestOx, guestOz;          /* where the drawn body was last frame, so its feet follow what is on screen */
 static Net  mpNet;                      /* the session (idle until a link exists) */
 static int  mpOn;                       /* a multiplayer session is running */
 static int  guestCoins;                 /* coins the other player picked up (they tell us; we never guess) */
@@ -470,9 +465,9 @@ static void respawn(void) {
     vy = 0.0f; yawI = spawnYaw; faceTarget = spawnYaw; grounded = 1; jumpsLeft = 2;    /* facing into the scene */
     hp = MAX_HP; invuln = 60; standBox = -1;
     camX = px; camY = py; camZ = pz; camYawI = camYawGoal = yawI; camDist = CAM_DIST;
-    walkPhase = 0.0f; walkBlend = 0; runPhase = 0.0f; sprintBlend = 0; sprintLatch = 0; latchMoved = 0; stillFrames = 0;
-    airState = AIR_NONE; airT = 0; airBlend = 0; fadeW = 0; skelSetFade(0);
-    throwing = 0; throwT = 0; throwReleaseNow = 0; attackPending = 0; skelSetOverlay(NULL, 0, 0);
+    pa.walkPh = 0.0f; pa.walkBlend = 0; pa.runPh = 0.0f; pa.sprintBlend = 0; sprintLatch = 0; latchMoved = 0; stillFrames = 0;
+    pa.airState = AIR_NONE; pa.airT = 0; pa.airBlend = 0; fadeW = 0; skelSetFade(0);
+    pa.throwing = 0; pa.throwT = 0; throwReleaseNow = 0; attackPending = 0; skelSetOverlay(NULL, 0, 0);
 }
 
 static void resetItem(void) {
@@ -541,99 +536,67 @@ static void readInput(void) {
 /* ---- animation ---------------------------------------------------------------*/
 /* Call once per game frame after physics. jumpedNow: a jump (or double jump) began
    this frame. airNow: the character is not standing on anything. */
+/* the clips that make up a pose, from an Anim: used for the local player AND for the remote one */
+static void animBuildMix(const Anim *a, SkelMix *m) {
+    /* weights: air on top, the rest shared between walk and idle. They sum to 4096 */
+    int wAir  = a->airBlend;
+    int wLoco = 4096 - wAir;
+    int wMove = (a->walkBlend * wLoco) >> 12;          /* any locomotion gait */
+    int wRun  = (wMove * a->sprintBlend) >> 12;        /* ... of which the run */
+    int wWalk = wMove - wRun;
+    int wIdle = wLoco - wMove;
+
+    m->n = 0;
+    if (wWalk) skelClipPose(&m->p[m->n++], SKEL_CLIP_WALK, a->walkPh, wWalk);
+    if (wRun)  skelClipPose(&m->p[m->n++], SKEL_CLIP_RUN, a->runPh, wRun);
+    if (wIdle) skelClipPose(&m->p[m->n++], SKEL_CLIP_IDLE, a->idlePh, wIdle);
+    if (wAir) {
+        if (a->airState == AIR_LAND)
+            skelClipPose(&m->p[m->n++], SKEL_CLIP_JUMPLAND, (float)a->airT / (float)JUMP_LAND_FRAMES, wAir);
+        else if (a->airState == AIR_START)
+            skelClipPose(&m->p[m->n++], SKEL_CLIP_JUMPSTART, (float)a->airT / (float)JUMP_START_FRAMES, wAir);
+        else
+            skelClipPose(&m->p[m->n++], SKEL_CLIP_JUMPAIR, a->airLoopPh, wAir);
+    }
+    if (m->n == 0) skelClipPose(&m->p[m->n++], SKEL_CLIP_IDLE, a->idlePh, 4096);
+}
+
+/* the swing as an upper-body overlay; returns its weight (0 = none) and fills *tp */
+static int swingOverlay(const Anim *a, SkelPose *tp) {
+    if (!a->throwing) return 0;
+    int w = (a->throwT >= THROW_RAMP) ? 4096 : (a->throwT * 4096) / THROW_RAMP;
+    skelClipPose(tp, SKEL_CLIP_THROW, (float)a->throwT / (float)THROW_FRAMES, 4096);
+    return w;
+}
+
+/* time-driven clips advance this much per game frame */
+static float idleStep(void)    { return 1.0f / (60.0f * skelClips[SKEL_CLIP_IDLE].seconds); }
+static float airLoopStep(void) { return 1.0f / (60.0f * skelClips[SKEL_CLIP_JUMPAIR].seconds); }
+
+/* Call once per game frame after physics. jumpedNow: a jump (or double jump) began
+   this frame. airNow: the character is not standing on anything. */
 static void animUpdate(int jumpedNow, int airNow) {
-    if (jumpedNow) {
-        /* (re)start the take-off. For a double jump the pose is still the air loop,
-           so freeze it and dissolve into the new take-off instead of snapping */
-        skelFreeze(); fadeW = 4096;
-        airState = AIR_START; airT = 0;
-    } else if (airNow && (airState == AIR_NONE || airState == AIR_LAND)) {
-        /* walked off a ledge (or fell out of a landing): straight to the air loop */
-        if (airState == AIR_LAND) { skelFreeze(); fadeW = 4096; }
-        airState = AIR_LOOP; airT = 0;
-    } else if (!airNow && (airState == AIR_START || airState == AIR_LOOP)) {
-        skelFreeze(); fadeW = 4096;
-        airState = AIR_LAND; airT = 0;
-    }
-
-    switch (airState) {
-    case AIR_START:
-        if (++airT >= JUMP_START_FRAMES) {
-            skelFreeze(); fadeW = 4096;     /* take-off -> air loop is a different clip */
-            airState = AIR_LOOP; airT = 0;
-        }
-        break;
-    case AIR_LAND:
-        airT++;
-        if (airT >= JUMP_LAND_FRAMES) { airState = AIR_NONE; airT = 0; }
-        break;
-    default: break;
-    }
-
-    /* weight of the air layer */
-    if (airState == AIR_LAND) {
-        /* hold the landing crouch, then fade it out into idle/walk. Running on: start
-           the fade almost at once (speeding the clip up instead made the crouch a jerk;
-           measured with the offline port of this state machine, see CHARACTER_PIPELINE.md) */
-        float fr = (float)airT / (float)JUMP_LAND_FRAMES;
-        float hold = (walkBlend > 2048) ? 0.12f : 0.35f;
-        airBlend = (fr < hold) ? 4096 : (int)(4096.0f * (1.0f - (fr - hold) / (1.0f - hold)));
-        if (airBlend < 0) airBlend = 0;
-    } else if (airState == AIR_NONE) {
-        airBlend -= 1024; if (airBlend < 0) airBlend = 0;
-    } else {
-        airBlend += 1024; if (airBlend > 4096) airBlend = 4096;
-    }
+    int r = animStep(&pa, jumpedNow, airNow, idleStep(), airLoopStep());
+    if (r & ANIM_FREEZE) { skelFreeze(); fadeW = 4096; }     /* a clip switched discretely: dissolve from the old pose */
 
     /* the dissolve from a frozen pose runs out over FADE_FRAMES */
     if (fadeW > 0) { fadeW -= 4096 / FADE_FRAMES; if (fadeW < 0) fadeW = 0; }
     skelSetFade(fadeW);
 
-    /* time-driven clips */
-    idlePhase += 1.0f / (60.0f * skelClips[SKEL_CLIP_IDLE].seconds);
-    idlePhase -= (float)(int)idlePhase;
-    airLoopPhase += 1.0f / (60.0f * skelClips[SKEL_CLIP_JUMPAIR].seconds);
-    airLoopPhase -= (float)(int)airLoopPhase;
-
-    /* weights: air on top, the rest shared between walk and idle. They sum to 4096 */
-    int wAir  = airBlend;
-    int wLoco = 4096 - wAir;
-    int wMove = (walkBlend * wLoco) >> 12;          /* any locomotion gait */
-    int wRun  = (wMove * sprintBlend) >> 12;        /* ... of which the run */
-    int wWalk = wMove - wRun;
-    int wIdle = wLoco - wMove;
-
     SkelMix *m = &curMix;
-    m->n = 0;
-    if (wWalk) skelClipPose(&m->p[m->n++], SKEL_CLIP_WALK, walkPhase, wWalk);
-    if (wRun)  skelClipPose(&m->p[m->n++], SKEL_CLIP_RUN, runPhase, wRun);
-    if (wIdle) skelClipPose(&m->p[m->n++], SKEL_CLIP_IDLE, idlePhase, wIdle);
-    if (wAir) {
-        if (airState == AIR_LAND)
-            skelClipPose(&m->p[m->n++], SKEL_CLIP_JUMPLAND, (float)airT / (float)JUMP_LAND_FRAMES, wAir);
-        else if (airState == AIR_START)
-            skelClipPose(&m->p[m->n++], SKEL_CLIP_JUMPSTART, (float)airT / (float)JUMP_START_FRAMES, wAir);
-        else
-            skelClipPose(&m->p[m->n++], SKEL_CLIP_JUMPAIR, airLoopPhase, wAir);
-    }
-    if (m->n == 0) skelClipPose(&m->p[m->n++], SKEL_CLIP_IDLE, idlePhase, 4096);
+    animBuildMix(&pa, m);
 
-    animName = airBlend > 2048 ? (airState == AIR_LAND ? "land" : airState == AIR_START ? "jump" : "air")
-             : airBlend > 0    ? "air>"
-             : walkBlend > 3000 ? (sprintBlend > 3000 ? "sprint" : sprintBlend > 0 ? "walk>run" : "walk")
-             : walkBlend > 0 ? "walk/idle" : "idle";
+    animName = pa.airBlend > 2048 ? (pa.airState == AIR_LAND ? "land" : pa.airState == AIR_START ? "jump" : "air")
+             : pa.airBlend > 0    ? "air>"
+             : pa.walkBlend > 3000 ? (pa.sprintBlend > 3000 ? "sprint" : pa.sprintBlend > 0 ? "walk>run" : "walk")
+             : pa.walkBlend > 0 ? "walk/idle" : "idle";
 
     /* the throw offset, added on top of everything above */
-    throwReleaseNow = 0;
-    if (throwing) {
-        throwT++;
-        if (throwT == THROW_RELEASE_FRAME) throwReleaseNow = 1;
-        if (throwT >= THROW_FRAMES) { throwing = 0; throwT = 0; attackPending = 0; }
-    }
-    if (throwing) {
-        int w = (throwT >= THROW_RAMP) ? 4096 : (throwT * 4096) / THROW_RAMP;
+    throwReleaseNow = (r & ANIM_RELEASE) != 0;
+    if (r & ANIM_SWING_END) attackPending = 0;
+    if (pa.throwing) {
         SkelPose tp;
-        skelClipPose(&tp, SKEL_CLIP_THROW, (float)throwT / (float)THROW_FRAMES, 4096);
+        int w = swingOverlay(&pa, &tp);
         skelSetOverlay(&tp, skelClips[SKEL_CLIP_THROWREF].first, w);
         animName = attackPending ? "attack" : "throw";
     } else {
@@ -741,17 +704,14 @@ static void updatePlayer(void) {
 
     /* sprint: hold Y (or the touch latch) while moving. Speed and the run cross-fade share
        sprintBlend, so they ease in and out together instead of snapping */
-    sprintDir = (moving && ((keys & KEY_Y) || sprintLatch)) ? 1 : -1;
-    sprintBlend += sprintDir * SPRINT_RAMP;
-    if (sprintBlend > 4096) sprintBlend = 4096;
-    if (sprintBlend < 0) sprintBlend = 0;
+    animSprint(&pa, moving && ((keys & KEY_Y) || sprintLatch));
     if (moving) {
         stillFrames = 0;
         if (sprintLatch) latchMoved = 1;
     } else if (++stillFrames > 40 && latchMoved) {     /* ran, then stopped: the latch lets go. (Tapping [Y] while */
         sprintLatch = 0; latchMoved = 0;               /* standing still must survive until you start moving.) */
     }
-    const float spd = WALK_SPEED + (SPRINT_SPEED - WALK_SPEED) * (float)sprintBlend / 4096.0f;
+    const float spd = WALK_SPEED + (SPRINT_SPEED - WALK_SPEED) * (float)pa.sprintBlend / 4096.0f;
 
     if (moving) {
         moveAxis(dirX * spd, 0.0f);
@@ -818,19 +778,7 @@ static void updatePlayer(void) {
     float dx = px - oldX, dz = pz - oldZ;
     float ax = dx < 0 ? -dx : dx, az = dz < 0 ? -dz : dz;
     float dist = (ax > az) ? ax + 0.4142f * az : az + 0.4142f * ax;
-    walkPhase += dist / SKEL_STRIDE_WORLD;
-    runPhase  += dist / RUN_STRIDE_WORLD;
-    /* while the two gaits are being cross-faded their legs must be in the same part of the
-       stride, or the blend smears them: the gait we are leaving leads, the other follows */
-    if (sprintBlend > 0 && sprintBlend < 4096) {
-        if (sprintDir > 0) runPhase = walkPhase + RUN_PHASE_OFF;
-        else               walkPhase = runPhase - RUN_PHASE_OFF;
-    }
-    walkPhase -= (float)(int)walkPhase; if (walkPhase < 0.0f) walkPhase += 1.0f;
-    runPhase  -= (float)(int)runPhase;  if (runPhase  < 0.0f) runPhase  += 1.0f;
-    walkBlend += (dist > 0.0002f) ? 700 : -420;
-    if (walkBlend > 4096) walkBlend = 4096;
-    if (walkBlend < 0) walkBlend = 0;
+    animGait(&pa, dist, dist > 0.0002f, SKEL_STRIDE_WORLD, RUN_STRIDE_WORLD);
 
     animUpdate(jumpedNow, !landedNow);
 
@@ -1040,6 +988,7 @@ static void updateCoins(void) {
 #define ENEMY_REPATH  45               /* frames between route updates */
 static int eyaw = 24576, eMove, eAtkT, eAggro, eHavePath, eSearching, ePathI, eRepathT, eStuckT;
 static float eWalkPh, eAnchX, eAnchZ;
+static int eIdleOff = 21;              /* his idle cycle is (frame + eIdleOff) & 63; a client takes the host's so he breathes in step */
 static int eNear[MAX_BOX], eNearN;
 static int eLastExp;                   /* cells the last search expanded (HUD) */
 
@@ -1146,8 +1095,7 @@ static void enemyPickTarget(void) {
     tgX = px; tgZ = pz; tgY = py; tgGuest = 0;
 #ifndef SCRIPT_EFUZZ
     if (guestInMeadow() && mpNet.role == NET_ROLE_HOST) {
-        float gy = groundAt(guest.x, guest.z, 0.0f);
-        if (dist2(guest.x, guest.z, ex, ez) < dist2(px, pz, ex, ez)) { tgX = guest.x; tgZ = guest.z; tgY = gy; tgGuest = 1; }
+        if (dist2(guest.x, guest.z, ex, ez) < dist2(px, pz, ex, ez)) { tgX = guest.x; tgZ = guest.z; tgY = guest.y; tgGuest = 1; }
     }
 #endif
 }
@@ -1313,7 +1261,7 @@ static int interactTarget(void) {
 
 static void doUse(void) {
     if (held) {                             /* start the throw: the crate leaves on THROW_RELEASE_FRAME */
-        if (!throwing) { throwing = 1; throwT = 0; }
+        if (!pa.throwing) animStartSwing(&pa);
         return;
     }
     switch (interactTarget()) {
@@ -1388,8 +1336,8 @@ static void resolveAttack(void) {
 }
 
 static void doAttack(void) {
-    if (throwing) return;                   /* a swing or throw is already under way */
-    throwing = 1; throwT = 0; attackPending = 1;
+    if (pa.throwing) return;                /* a swing or throw is already under way */
+    animStartSwing(&pa); attackPending = 1;
 }
 
 /* ---- drawing -----------------------------------------------------------------*/
@@ -1465,7 +1413,7 @@ static void drawEnemy(void) {
     SkelMix m; m.n = 0;
     int wMove = eMove, wIdle = 4096 - eMove;
     if (wMove) skelClipPose(&m.p[m.n++], SKEL_CLIP_WALK, eWalkPh, wMove);
-    if (wIdle) skelClipPose(&m.p[m.n++], SKEL_CLIP_IDLE, (float)((frame + 21) & 63) / 64.0f, wIdle);
+    if (wIdle) skelClipPose(&m.p[m.n++], SKEL_CLIP_IDLE, (float)((frame + eIdleOff) & 63) / 64.0f, wIdle);
     SkelPose tp; const SkelPose *op = NULL; int ow = 0;
     if (eAtkT) {                                                   /* the swing: the same throw clip the player attacks with */
         ow = eAtkT >= THROW_RAMP ? 4096 : (eAtkT * 4096) / THROW_RAMP;
@@ -1831,16 +1779,24 @@ static void updateEnemyRemote(int nowMs) {
     if (!pk) return;                                         /* nothing yet / the link is stale: he stays as he was */
     int f = pk->flags, st = NET_E_STATE(f);
     int fresh = (int)pk->seq != enemyRemoteSeq;
-    if (!enemyPeer.have || (st == 0 && estate != 0)) { peerReset(&enemyPeer, pk->x, pk->z); enemyPeer.have = 1; }   /* respawn: no glide */
+    if (!enemyPeer.have || (st == 0 && estate != 0)) { peerReset(&enemyPeer, pk->x, pk->z, 0); enemyPeer.have = 1; }   /* respawn: no glide */
+    int swungNow = 0;
     if (fresh) {
         enemyRemoteSeq = pk->seq;
-        peerSetTarget(&enemyPeer, pk->x, pk->z, pk->yaw, pk->phase, 0, nowMs);
-        eAtkT = (f & NET_E_SWING) ? pk->aux : 0;
+        peerSetTarget(&enemyPeer, pk->x, pk->z, 0, pk->yaw, pk->phase, 0, nowMs);
+        /* his swing clock, kept the way the players' are: take the sender's (plus the radio's frame) only when ours is not
+           running or has drifted more than 3 frames, so a steady stream does not make the arm stutter */
+        if (f & NET_E_SWING) {
+            int want = pk->aux + NET_ANIM_LAT_FRAMES, d = want - eAtkT;
+            if (eAtkT == 0 ? want < THROW_FRAMES - 1 : (d > 3 || d < -3)) { eAtkT = want < 1 ? 1 : want; swungNow = 1; }
+        }
         if (st == 1 && estate != 1) edieTimer = 50;           /* he starts to topple */
+        { int want = (pk->idle + NET_ANIM_LAT_FRAMES) & 63, cur = (frame + eIdleOff) & 63, d = ((want - cur + 96) & 63) - 32;
+          if (d > 1 || d < -1) eIdleOff += d; }                 /* breathe with the host */
     } else {
         enemyPeer.lastMs = nowMs;                            /* same sample, still current (the link check is netEnemyState's) */
-        if (eAtkT > 0 && eAtkT < THROW_FRAMES) eAtkT++;
     }
+    if (eAtkT > 0 && !swungNow) { eAtkT++; if (eAtkT >= THROW_FRAMES) eAtkT = 0; }
     peerUpdate(&enemyPeer, nowMs, 16);
     ex = enemyPeer.x; ez = enemyPeer.z; ey = 0.0f;
     eyaw = ((int)(enemyPeer.yaw + 0.5f)) & 32767;
@@ -1858,7 +1814,7 @@ static void publishEnemy(void) {
     if (eflash)     fl |= NET_E_FLASH;
     fl |= (ehp & 7) << NET_E_HP_SH;
     if (!inMeadow()) fl |= NET_E_AWAY;
-    netSetEnemy(&mpNet, q8(ex), q8(ez), eyaw, (int)(eWalkPh * 4096.0f), fl, eAtkT);
+    netSetEnemy(&mpNet, q8(ex), q8(ez), eyaw, (int)(eWalkPh * 4096.0f), fl, eAtkT, (frame + eIdleOff) & 63);
 }
 
 static void mpTick(void) {
@@ -1874,14 +1830,19 @@ static void mpTick(void) {
     PH(2);
     netPoll(&mpNet, now);
     PH(3);
-    {   /* publish the local player: this is exactly what the other console draws (and what the host tests coins with) */
+    {   /* publish the local player: this is exactly what the other console draws (and what the host tests coins with).
+           Everything the far side needs to play the same clips at the same moment rides along: moving / sprint, the jump
+           layer, the swing, the carried crate, the idle cycle. A change of any of them goes out at once (net.c). */
         int fl = 0;
         if (grounded)           fl |= NET_F_GROUND;
-        if (sprintBlend > 2048) fl |= NET_F_SPRINT;
+        if (pa.sprintDir > 0)   fl |= NET_F_SPRINT;
+        if (pa.throwing && attackPending) fl |= NET_F_ATTACK;
         if (held)               fl |= NET_F_CARRY;
         if (hp <= 0)            fl |= NET_F_DEAD;
-        netSetMe(&mpNet, (int)(px * 256.0f), (int)(pz * 256.0f), yawI, (int)(walkPhase * 4096.0f), fl);
-        netSetScene(&mpNet, scene);
+        if (pa.moved)           fl |= NET_F_MOVING;
+        netSetMe(&mpNet, (int)(px * 256.0f), (int)(pz * 256.0f), (int)(py * 256.0f), yawI,
+                 (int)(animGaitPhase(&pa) * 4096.0f) & 4095, fl, (int)(pa.idlePh * 64.0f) & 63);
+        netSetAnim(&mpNet, scene, pa.airState, pa.airT, pa.throwing ? pa.throwT + 1 : 0);
         if (mpNet.role == NET_ROLE_HOST) publishEnemy();
     }
     netPump(&mpNet, now);
@@ -1962,7 +1923,7 @@ static const NetLink fakeHostLink = { fcSend, fcRecv, 0 };
 
 static void mpBegin(int role, const NetLink *link) {
     if (mpOn) return;
-    guest.live = 0; guest.have = 0; guestScene = SC_MEADOW;
+    guest.live = 0; guest.have = 0; guestScene = SC_MEADOW; guestSeq = -1; guestAnimLive = 0; guestFlags = 0;
     enemyPeer.have = 0; enemyRemoteSeq = -1;
     netInit(&mpNet, link, role, (uint32_t)frame * 16u);
     /* player 1 (the host) is always the original colours and player 2 (the client) always teal, on BOTH consoles */
@@ -1974,36 +1935,71 @@ static void mpBegin(int role, const NetLink *link) {
     nifiStart(role);                                       /* a stub where there is no radio (devkitPro) */
 }
 
-/* The remote player. With no link it does nothing; SCRIPT_MPGHOST drives a scripted one so the co-op
-   drawing, interpolation and gait can be checked without a second console. */
+/* The remote player: the same Anim state machine as the local one, fed from the other console's packets (anim.c). With no
+   link it does nothing; SCRIPT_MPGHOST drives a scripted one so the co-op drawing can be checked without a second console. */
+
 static void updateGuest(int nowMs) {
 #ifdef SCRIPT_MPGHOST
     (void)mpNet; (void)mpOn;
     int a = (frame * 45) & 32767;
     int gx8 = (int)(px * 256.0f) + cosLerp(a) / 8;          /* a 2-unit circle around the player */
     int gz8 = (int)(pz * 256.0f) + sinLerp(a) / 8;
-    peerSetTarget(&guest, gx8, gz8, (a + 8192) & 32767, (frame * 40) & 4095, NET_F_GROUND, nowMs);
+    peerSetTarget(&guest, gx8, gz8, 0, (a + 8192) & 32767, (frame * 40) & 4095, NET_F_GROUND | NET_F_MOVING, nowMs);
+    guestFlags = NET_F_MOVING;
+    if (!guestAnimLive) { animReset(&ga); guestAnimLive = 1; guestOx = guest.x; guestOz = guest.z; }
 #else
     /* the other player is the OTHER slot: the host is player 0 and the client player 1. (This once read slot 1 on both
        consoles, so a client was looking at its own, empty slot and never drew the host at all.) */
     const NetPkt *pk = mpOn ? netPeerState(&mpNet, 1 - mpNet.player) : NULL;
-    if (pk) { peerSetTarget(&guest, pk->x, pk->z, pk->yaw, pk->phase, pk->flags, nowMs); guestScene = pk->aux; }
+    if (!pk) { guestSeq = -1; guestAnimLive = 0; peerUpdate(&guest, nowMs, 16); return; }
+    int seq = mpNet.peer[1 - mpNet.player].lastSeq;
+    if (seq != guestSeq || !guestAnimLive) {                  /* a NEW sample (the velocity needs their spacing) */
+        guestSeq = seq;
+        peerSetTarget(&guest, pk->x, pk->z, pk->y, pk->yaw, pk->phase, pk->flags, nowMs);
+        guestScene = NET_AUX_SCENE(pk->aux);
+        guestFlags = pk->flags;
+        if (!guestAnimLive) {                                 /* first sample: start their animation where theirs is */
+            animReset(&ga);
+            ga.idlePh = (float)pk->idle / 64.0f;
+            guestAnimLive = 1; guestOx = guest.x; guestOz = guest.z;
+        }
+        animRemoteApply(&ga, (pk->flags & NET_F_MOVING) != 0, (pk->flags & NET_F_SPRINT) != 0,
+                        NET_AUX_AIR(pk->aux), NET_AUX_AIRT(pk->aux), NET_AUX_SWING(pk->aux), NET_ANIM_LAT_FRAMES,
+                        (float)pk->phase / 4096.0f, pk->idle);
+    }
 #endif
     peerUpdate(&guest, nowMs, 16);
+    if (guest.live && guestAnimLive) {
+        float dx = guest.x - guestOx, dz = guest.z - guestOz; guestOx = guest.x; guestOz = guest.z;
+        float ax = dx < 0 ? -dx : dx, az = dz < 0 ? -dz : dz;
+        float dist = (ax > az) ? ax + 0.4142f * az : az + 0.4142f * ax;        /* the same cheap distance as the local player's */
+        animRemoteFrame(&ga, dist, (guestFlags & NET_F_MOVING) != 0, (guestFlags & NET_F_SPRINT) != 0,
+                        SKEL_STRIDE_WORLD, RUN_STRIDE_WORLD, idleStep(), airLoopStep());
+    }
 }
 
 static void drawGuest(void) {
     if (!guest.live) return;
-    SkelMix m; m.n = 0;
-    int wMove = guest.blend, wIdle = 4096 - guest.blend;
-    if (wMove) skelClipPose(&m.p[m.n++], SKEL_CLIP_WALK, guest.phase, wMove);
-    if (wIdle) skelClipPose(&m.p[m.n++], SKEL_CLIP_IDLE, (float)((frame + 17) & 63) / 64.0f, wIdle);
-    float gy = groundAt(guest.x, guest.z, 0.0f);
+    SkelMix m;
+    animBuildMix(&ga, &m);
+    SkelPose tp; const SkelPose *op = NULL; int ow = 0;
+    if (ga.throwing) { ow = swingOverlay(&ga, &tp); op = &tp; }          /* their swing, at the moment they swing */
+    int carry = (guestFlags & NET_F_CARRY) != 0;
+    m4x3 hm;
     glPushMatrix();
-    glTranslatef(guest.x, gy, guest.z);
+    glTranslatef(guest.x, guest.y, guest.z);
     glRotateYi((8192 - (int)(guest.yaw + 0.5f)) & 32767);
     glScalef(SKEL_SCALE, SKEL_SCALE, SKEL_SCALE);
-    skelDrawPlayerAs(&m, 256, 256, 256, guestPalette, NULL, 0, 0);
+    skelDrawPlayerAs(&m, 256, 256, 256, guestPalette, op, skelClips[SKEL_CLIP_THROWREF].first, ow, carry ? &hm : NULL);
+    if (carry) {                                    /* the crate they carry, in their hand: same attachment as the local player's */
+        glPushMatrix();
+        glMultMatrix4x3(&hm);
+        glTranslatef(HELD_OFF_X, HELD_OFF_Y, HELD_OFF_Z);
+        glScalef(0.32f / SKEL_SCALE, 0.32f / SKEL_SCALE, 0.32f / SKEL_SCALE);
+        Box cb = {0, 0, 1, 1, 0.5f, 1.0f, 226, 196, 96};
+        drawBox(&cb);
+        glPopMatrix(1);
+    }
     glPopMatrix(1);
 }
 
@@ -2136,7 +2132,7 @@ static u32 hudKey(int r) {
     case 2:  return mpOn ? (0x80000000u | (u32)(frame >> 4)) : 0;
 #endif
     case 4: case 5: return texBytes * 7u + (u32)scene * 131u + loadTicks;
-    case 14: return (sprintBlend > 2048 || sprintLatch) ? 1u : 0u;
+    case 14: return (pa.sprintBlend > 2048 || sprintLatch) ? 1u : 0u;
     case 17: promptNow = promptText(); return ((u32)(uintptr_t)promptNow) * 31u + (talkTimer ? 1u : 0u) + msgSerial * 7919u;
     case 19: return (u32)(uintptr_t)animName;
     case 20: return (u32)(frame >> 3);                    /* polygons: refreshed 7 times a second */
@@ -2183,7 +2179,7 @@ static void hudPrint(int r) {
     case 13: iprintf("\x1b[13;1H\x1b[37mu%d.%d c%d.%d w%d.%d o%d.%d ", T10(profShow[PF_UPD]), T10(profShow[PF_CAM]), T10(profShow[PF_WORLD]), T10(profShow[PF_OTHER])); break;
     case 4:  iprintf("\x1b[4;19H\x1b[37mtex %3dK  ", (int)(texBytes >> 10)); break;
     case 5:  iprintf("\x1b[5;19H\x1b[37m%s ld %3dms", scene == SC_MEADOW ? "A" : "B", (int)(loadTicks * 1000u / 32728u)); break;
-    case 14: iprintf(sprintBlend > 2048 || sprintLatch ? "\x1b[14;19H\x1b[32m[ Y ]\x1b[39m sprint*" : "\x1b[14;19H\x1b[35m[ Y ]\x1b[39m sprint "); break;
+    case 14: iprintf(pa.sprintBlend > 2048 || sprintLatch ? "\x1b[14;19H\x1b[32m[ Y ]\x1b[39m sprint*" : "\x1b[14;19H\x1b[35m[ Y ]\x1b[39m sprint "); break;
     case 15: iprintf("\x1b[15;1H\x1b[37mplr %d.%d bld %d.%d sub %d.%d ", T10(profShow[PF_PLAYER]), T10(profBuildShow), T10(profSubShow)); break;
     case 16: iprintf("\x1b[16;1H\x1b[37mfl %d.%d hud %d.%d en %d.%d ", T10(profShow[PF_FLUSH]), T10(profShow[PF_HUD]), T10(profShow[PF_EN])); break;
     case 17:
@@ -2689,6 +2685,7 @@ int main(void) {
 
     glInit();
     skelInit();
+    animReset(&pa);
     /* textures are uploaded by loadScene(): only the current scene's are ever resident */
     glEnable(GL_ANTIALIAS);
     glEnable(GL_TEXTURE_2D);             /* was only done inside npcInit(): a scene without the girl drew every textured polygon flat white */
@@ -2842,6 +2839,8 @@ int main(void) {
             else updateEnemy();
             profMark(PF_EN);
         } else enemyPeer.have = 0;                                  /* away from the meadow: he re-appears where he is, not gliding */
+        if (pressed & KEY_B) doUse();                             /* (before the session publishes: a swing is on the air the frame it starts) */
+        if (pressed & KEY_X) doAttack();
         mpTick();                                                  /* the radio and the session, if any */
         updateGuest(frame * 16);                                  /* the other player, if any */
         updateCoins();
@@ -2849,8 +2848,6 @@ int main(void) {
         checkPortal();
 #endif
 
-        if (pressed & KEY_B) doUse();
-        if (pressed & KEY_X) doAttack();
         if (msgTimer) msgTimer--;
 
         profMark(PF_UPD);
@@ -2865,6 +2862,13 @@ int main(void) {
         profMark(PF_FLUSH);
         polyUsed = GFX_POLYGON_RAM_USAGE; vtxUsed = GFX_VERTEX_RAM_USAGE; if (polyUsed > polyMax && frame > 30) polyMax = polyUsed;   /* before the swap clears them */
         drawHud();
+#ifdef ANIM_DEBUG               /* test builds: the local and the remote animation state as numbers, to compare two consoles frame by frame */
+        if (mpOn) {
+            iprintf("\x1b[4;0H\x1b[37mL a%d.%02d s%02d w%d r%d ", pa.airState, pa.airT, pa.throwing ? pa.throwT + 1 : 0, pa.walkBlend >> 9, pa.sprintBlend >> 9);
+            iprintf("\x1b[5;0H\x1b[36mG a%d.%02d s%02d w%d r%d ", ga.airState, ga.airT, ga.throwing ? ga.throwT + 1 : 0, ga.walkBlend >> 9, ga.sprintBlend >> 9);
+            iprintf("\x1b[6;0H\x1b[33mE s%d a%02d y%.0d ", estate, eAtkT, (int)(guest.y * 10.0f));
+        }
+#endif
         profMark(PF_HUD);
     }
     return 0;

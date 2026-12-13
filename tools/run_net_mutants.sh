@@ -20,6 +20,10 @@ mutant oldEnemyWins  net.c 's/if \(d <= 0\) \{ n->pktsDropped\+\+; return; \}   
 mutant hostTakesEnemy net.c 's/if \(n->role != NET_ROLE_CLIENT \|\| p->player != 0\)/if (0)/'
 mutant enemyNeverStale net.c 's/ \|\| \(uint32_t\)\(nowMs - n->enemyMs\) > NET_TIMEOUT_MS//'
 mutant noEnemySend   net.c 's/n->role == NET_ROLE_HOST && n->enemySet/0/'
-mutant sceneLost     net.c 's/n->me.aux = \(uint16_t\)scene;//'
+mutant sceneLost      net.c 's/NET_AUX\(scene, /NET_AUX(0, /'
 mutant eventAtMe     net.c 's/p.x = \(int16_t\)x8; p.z = \(int16_t\)z8;//'
+mutant yLost         net.c 's/out\[i\+\+\] = \(uint8_t\)\(p->y & 0xFF\);/out[i++] = 0;/'
+mutant idleLost       net.c 's/\| \(\(p->idle & 63\) << 2\)/| 0/'
+mutant noUrgent      net.h 's/NET_URGENT_MS   16/NET_URGENT_MS   100000/'
+mutant swingInKey    net.c 's/\(NET_AUX_SWING\(p->aux\) != 0\) << 10/NET_AUX_SWING(p->aux) << 10/'
 exit $bad

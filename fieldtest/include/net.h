@@ -18,9 +18,11 @@
 #include <stdint.h>
 
 #define NET_MAX_PLAYERS 2
-#define NET_PKT_BYTES   14
+#define NET_PKT_BYTES   16
 #define NET_TIMEOUT_MS  1500
 #define NET_STATE_MS    50          /* 20 Hz */
+#define NET_ANIM_LAT_FRAMES 1       /* a packet is seen about one frame after it was sent: the far animation is advanced by this much */
+#define NET_URGENT_MS   16          /* a change of animation state goes out at once, but not more often than this */
 #define NET_HELLO_MS    250
 
 enum { NET_HELLO = 1, NET_STATE = 2, NET_EVENT = 3, NET_BYE = 4, NET_ENEMY = 5 };
@@ -33,8 +35,18 @@ enum {
     NET_F_SPRINT = 1 << 1,
     NET_F_ATTACK = 1 << 2,
     NET_F_CARRY  = 1 << 3,
-    NET_F_DEAD   = 1 << 4
+    NET_F_DEAD   = 1 << 4,
+    NET_F_MOVING = 1 << 5           /* the body moved last frame (eases the walk blend: idle <-> walk) */
 };
+
+/* STATE aux: which scene, and where the sender's jump layer and swing are, so the far side plays the same clips at the
+   same moment (see anim.h). */
+#define NET_AUX(scene, air, airT, swingT1) \
+    ((uint16_t)((((scene) & 3)) | (((air) & 3) << 2) | (((airT) & 31) << 4) | (((swingT1) & 63) << 9)))
+#define NET_AUX_SCENE(a)  ((a) & 3)
+#define NET_AUX_AIR(a)    (((a) >> 2) & 3)
+#define NET_AUX_AIRT(a)   (((a) >> 4) & 31)
+#define NET_AUX_SWING(a)  (((a) >> 9) & 63)    /* 0 = none, else frames since the swing began + 1 */
 
 /* the shared enemy (host -> client, one NET_ENEMY packet per tick). The host owns the enemy: it runs the AI and the
    fights; the client only draws what arrives.  flags: bits 0-1 state (0 alive, 1 dying, 2 gone), bit 2 swinging,
@@ -52,8 +64,10 @@ typedef struct {
     uint8_t  type, seq, player, flags;
     int16_t  x, z;                  /* 8.8 fixed point, world units */
     uint16_t yaw;                   /* DS angle units, 32768 = 360 */
-    uint16_t phase;                 /* walk cycle 0..4095, so the far feet match the speed */
-    uint16_t aux;                   /* STATE: scene id;  EVENT: high byte = event id, low byte = value */
+    uint16_t phase;                 /* gait cycle 0..4095 (walk-equivalent), so the far feet match the speed */
+    uint16_t aux;                   /* STATE: NET_AUX(...);  EVENT: high byte = event id, low byte = value */
+    int16_t  y;                     /* 8.8 fixed point: feet height (a remote jump really leaves the ground) */
+    uint8_t  idle;                  /* 0..63: the idle cycle, so two players standing still breathe together */
 } NetPkt;
 
 /* the transport: NiFi on the DS, a queue in the host test. send/recv return >=0 ok, <0 error. */
@@ -103,6 +117,7 @@ typedef struct {
     int      evSeenN;
     uint32_t evDup;                  /* copies dropped (counter) */
     /* the shared enemy */
+    uint32_t sentKey, sentEnemyKey, lastEnemyMs;             /* what the last STATE / ENEMY packet said (animation key) */
     NetPkt   enemyOut;  int enemySet;                    /* host: the snapshot to broadcast */
     NetPkt   enemyIn;   int enemyHave; uint32_t enemyMs; uint8_t enemySeq;   /* client: the last one that arrived */
     uint8_t  eseq;
@@ -112,11 +127,11 @@ int  netPack(const NetPkt *p, uint8_t *out);                 /* returns NET_PKT_
 int  netUnpack(const uint8_t *in, int len, NetPkt *p);       /* 1 = ok */
 
 void netInit(Net *n, const NetLink *link, int role, uint32_t nowMs);
-void netSetMe(Net *n, int x8, int z8, int yaw, int phase, int flags);
+void netSetMe(Net *n, int x8, int z8, int y8, int yaw, int phase, int flags, int idle64);
+void netSetAnim(Net *n, int scene, int air, int airT, int swingT1);   /* the animation half of STATE.aux */
 void netSendEvent(Net *n, int eventId, int aux, uint32_t nowMs);            /* at my own position */
 void netSendEventAt(Net *n, int eventId, int aux, int x8, int z8);          /* at a world position (e.g. where the enemy stood) */
-void netSetScene(Net *n, int scene);                         /* which scene I am in (rides in every STATE) */
-void netSetEnemy(Net *n, int x8, int z8, int yaw, int phase, int flags, int aux);   /* host: the enemy to broadcast */
+void netSetEnemy(Net *n, int x8, int z8, int yaw, int phase, int flags, int aux, int idle64);   /* host: the enemy to broadcast */
 const NetPkt *netEnemyState(const Net *n, uint32_t nowMs);   /* client: the enemy, or NULL if none / stale */
 int  netPoll(Net *n, uint32_t nowMs);                        /* receive + timeouts, returns packets handled */
 int  netPump(Net *n, uint32_t nowMs);                        /* periodic HELLO/STATE, returns 1 if something went out */

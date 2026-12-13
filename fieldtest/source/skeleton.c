@@ -243,20 +243,21 @@ void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
 
 /* Draw a second character with the red palette. It must not inherit the player's throw overlay or fade (those are global to
    this file), so they are saved, replaced by the enemy's own (a NULL overlay pose = none), and restored. */
-static void skelDrawActor(const SkelMix *m, int tr, int tg, int tb, int palette, const SkelPose *pose, int refFrame, int weight) {
+static void skelDrawActor(const SkelMix *m, int tr, int tg, int tb, int palette, const SkelPose *pose, int refFrame, int weight, m4x3 *handOut) {
     SkelPose keepOvl = ovl; int keepRef = ovlRef, keepW = ovlW, keepFade = fadeW;
     if (pose && weight > 0) skelSetOverlay(pose, refFrame, weight); else ovlW = 0;
     fadeW = 0; usePalette = palette;
     skelDrawMix(m, tr, tg, tb);
+    if (handOut) skelHandMix(m, handOut);                    /* the hand of THIS pose (with its overlay), for a carried object */
     usePalette = playerPalette;
     ovl = keepOvl; ovlRef = keepRef; ovlW = keepW; fadeW = keepFade;
 }
 
 /* the red enemy (palette 1) and a teal guest player (palette 2): same mesh, same overlays, different colours */
 void skelDrawEnemy(const SkelMix *m, int tr, int tg, int tb, const SkelPose *pose, int refFrame, int weight) {
-    skelDrawActor(m, tr, tg, tb, 1, pose, refFrame, weight);
+    skelDrawActor(m, tr, tg, tb, 1, pose, refFrame, weight, NULL);
 }
 
-void skelDrawPlayerAs(const SkelMix *m, int tr, int tg, int tb, int palette, const SkelPose *pose, int refFrame, int weight) {
-    skelDrawActor(m, tr, tg, tb, palette, pose, refFrame, weight);
+void skelDrawPlayerAs(const SkelMix *m, int tr, int tg, int tb, int palette, const SkelPose *pose, int refFrame, int weight, m4x3 *handOut) {
+    skelDrawActor(m, tr, tg, tb, palette, pose, refFrame, weight, handOut);
 }

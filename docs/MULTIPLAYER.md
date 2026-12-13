@@ -359,3 +359,44 @@ How it was tested on two consoles (all on the duo page, production ROM unless no
 2. **Web demo:** two tabs on one machine is enough for a demo, or do you want remote play over the internet (needs a
    small relay, ~50 lines of Worker)?
 3. **Co-op shape:** two characters exploring the same world (the plan above), or something competitive (coins race)?
+
+## 8e. Animation sync (both players, same clip, same moment)
+
+**Before:** the far player's feet followed his *position* and his jump/swing clips were guessed from the flags, so a swing or a
+jump started up to 50 ms late (the next 20 Hz packet), a remote jump never left the ground, the walk/sprint blends were a
+separate copy of the logic, and two players standing still breathed out of step.
+
+**Now:** one pure-C state machine (`include/anim.h`, `source/anim.c`, no libnds) runs for the local player AND for the remote
+one. The local player steps it from input; the remote steps the same struct from the other console's packet.
+
+| What | How it crosses the radio |
+|---|---|
+| walking / sprinting | `NET_F_MOVING`, `NET_F_SPRINT` flags; gait phase (12 bit) nudges the far feet toward the sender's |
+| jump layer (start / loop / land) | `aux` bits: air state (2), clip time (5); the far side takes the sender's time + `NET_ANIM_LAT_FRAMES` |
+| swing / throw | `aux` bits: frames since the swing began + 1 (6). Starts the clip at once, re-aligns only if it drifts > 3 frames |
+| feet height | new `y` field (8.8): a remote jump really leaves the ground |
+| idle breathing | new 6-bit `idle` cycle so both consoles breathe together |
+| carried crate | `NET_F_CARRY`, drawn on the remote hand of THEIR pose (`skelDrawPlayerAs(..., &handOut)`) |
+
+Packet is now `NET_PKT_BYTES 16` (was 14). **A change of animation state is sent immediately** (`NET_URGENT_MS 16`, not more
+than once per frame) instead of waiting for the next 50 ms tick; a running timer (swing counter, jump time) is not part of the
+"urgent" key, so steady play is still 20 Hz. The enemy gets the same treatment: his STATE goes out on its own clock, and his
+swing timer and idle cycle are aligned like the players'.
+
+`peer.c` also extrapolates the drawn position at the sender's last velocity (<= 100 ms, only while the sender says it is
+moving), and height eases faster than x/z, so a jump is drawn WITH its animation.
+
+**Tests (no hardware needed):** `tools/test_anim.c` runs the real `anim.c`/`net.c`/`peer.c` as sender and receiver over a
+simulated radio (1-frame link; 3 frames + 20 % loss + jitter; 5 frames + 35 % loss) through a script of walk, sprint, jump,
+double jump and swings, and compares the two animation states every frame. 21 checks; `tools/run_anim_mutants.sh` breaks the
+code 9 ways (no urgent send, no latency compensation, over-compensation, no snap, no gait nudge, no idle sync, no
+extrapolation, slow height, no moving flag): all caught. `test_net.c` grew to 682 checks (packing round trips, urgency, height
+and idle fields; 13/13 mutants).
+
+Measured on a 1-frame link: a swing or take-off starts on the far console within 1 frame of the sender's; the clip clocks
+match exactly (0 frames apart); sprint/walk blend within 2 steps; idle phase < 0.02 of a cycle.
+
+**Emulator check:** a debug build (`-DANIM_DEBUG`) prints the local (L) and remote (G) animation state on the bottom
+screen. With the duo page paused at an arbitrary moment: P2's swing read `s12` on P2's console and `s11` on P1's, `s15` /
+`s14`; P2's jump read `a1.08` vs `a1.06`, and the land/air states agreed. The consoles are paused one after the other
+so +-1 frame in the read-out is the pause, not the link.

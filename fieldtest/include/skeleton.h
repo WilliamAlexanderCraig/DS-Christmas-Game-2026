@@ -47,6 +47,7 @@ void skelDrawEnemy(const SkelMix *m, int tr, int tg, int tb, const SkelPose *pos
    player is the same colour on every screen. */
 enum { SKEL_PAL_ORIGINAL = 0, SKEL_PAL_RED = 1, SKEL_PAL_TEAL = 2 };
 void skelSetPlayerPalette(int pal);
-void skelDrawPlayerAs(const SkelMix *m, int tr, int tg, int tb, int palette, const SkelPose *pose, int refFrame, int weight);
+/* handOut (optional): the attachment matrix of the hand in THIS pose, to draw something the remote player carries */
+void skelDrawPlayerAs(const SkelMix *m, int tr, int tg, int tb, int palette, const SkelPose *pose, int refFrame, int weight, m4x3 *handOut);
 
 #endif

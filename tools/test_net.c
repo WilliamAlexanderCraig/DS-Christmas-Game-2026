@@ -77,7 +77,7 @@ static void simRun(Sim *s, int ms, int dt) {
 
 /* ---- tests --------------------------------------------------------------------------------------- */
 static void testPack(void) {
-    NetPkt in = { NET_STATE, 200, 1, NET_F_SPRINT | NET_F_GROUND, -1234, 5678, 30000, 4095, 0xBEEF };
+    NetPkt in = { NET_STATE, 200, 1, NET_F_SPRINT | NET_F_GROUND | NET_F_MOVING, -1234, 5678, 30000, 4095, 0xBEEF, -777, 41 };
     uint8_t buf[NET_PKT_BYTES];
     NetPkt out;
     CHECK(netPack(&in, buf) == NET_PKT_BYTES, "pack size %d", netPack(&in, buf));
@@ -85,6 +85,8 @@ static void testPack(void) {
     CHECK(out.type == in.type && out.seq == in.seq && out.player == in.player && out.flags == in.flags, "header mismatch");
     CHECK(out.x == in.x && out.z == in.z, "position %d,%d != %d,%d", out.x, out.z, in.x, in.z);
     CHECK(out.yaw == in.yaw && out.phase == in.phase && out.aux == in.aux, "tail mismatch");
+    CHECK(out.y == -777 && out.idle == 41, "y / idle lost: %d %d", out.y, out.idle);
+    CHECK(out.player == 1, "the idle bits leaked into the player id (%d)", out.player);
     CHECK(netUnpack(buf, NET_PKT_BYTES - 1, &out) == 0, "a short packet must be rejected");
     /* extreme values */
     NetPkt lo = { NET_STATE, 0, 0, 0, -32768, 32767, 0, 0, 0xFFFF }, lo2;
@@ -102,10 +104,10 @@ static void testJoin(Sim *s) {
 
 static void testStateSync(Sim *s) {
     simInit(s);
-    netSetMe(&s->a, 256, -512, 8192, 123, NET_F_GROUND);
-    netSetMe(&s->b, 0, 0, 0, 0, 0);
+    netSetMe(&s->a, 256, -512, 640, 8192, 123, NET_F_GROUND, 23);
+    netSetMe(&s->b, 0, 0, 0, 0, 0, 0, 0);
     simRun(s, 1200, 5);
-    netSetMe(&s->b, 1024, 2304, 16384, 2048, NET_F_SPRINT);
+    netSetMe(&s->b, 1024, 2304, 0, 16384, 2048, NET_F_SPRINT, 0);
     simRun(s, 300, 5);
     const NetPkt *seen = netPeerState(&s->a, 1);
     CHECK(seen != NULL, "host has no client state");
@@ -116,13 +118,14 @@ static void testStateSync(Sim *s) {
     }
     const NetPkt *back = netPeerState(&s->b, 0);
     CHECK(back && back->x == 256 && back->z == -512, "client sees host at %d,%d", back ? back->x : -9999, back ? back->z : -9999);
+    CHECK(back && back->y == 640 && back->idle == 23, "client does not see the host's height / idle (%d, %d)", back ? back->y : -1, back ? back->idle : -1);
     CHECK(netPeerAgeMs(&s->a, 1, s->l2.now) < 200, "age %u ms", netPeerAgeMs(&s->a, 1, s->l2.now));
 }
 
 static void testLoss(Sim *s) {
     simInit(s);
     s->l2.ab.loss = 30; s->l2.ba.loss = 30;
-    netSetMe(&s->b, 7 * 256, 8 * 256, 0, 0, 0);
+    netSetMe(&s->b, 7 * 256, 8 * 256, 0, 0, 0, 0, 0);
     simRun(s, 3000, 5);
     CHECK(netJoined(&s->a) && netJoined(&s->b), "30%% loss must not break the session");
     const NetPkt *seen = netPeerState(&s->a, 1);
@@ -194,7 +197,7 @@ static void testBandwidth(Sim *s) {
 static void testEvents(Sim *s) {
     simInit(s);
     simRun(s, 1000, 5);
-    netSetMe(&s->a, 640, -320, 0, 0, NET_F_GROUND);
+    netSetMe(&s->a, 640, -320, 0, 0, 0, NET_F_GROUND, 0);
     netSendEvent(&s->a, 7, 3, s->l2.now);        /* "event 7, value 3" from host to client */
     simRun(s, 20, 5);
     NetEvent e;
@@ -225,7 +228,7 @@ static void testEnemyStream(Sim *s) {
     simInit(s);
     simRun(s, 1000, 5);
     CHECK(netEnemyState(&s->b, s->l2.now) == NULL, "client has an enemy before the host sent one");
-    netSetEnemy(&s->a, 300, -600, 12000, 2048, 1 << 2 | (3 << NET_E_HP_SH), 9);
+    netSetEnemy(&s->a, 300, -600, 12000, 2048, 1 << 2 | (3 << NET_E_HP_SH), 9, 0);
     simRun(s, 200, 5);
     const NetPkt *e = netEnemyState(&s->b, s->l2.now);
     CHECK(e != NULL, "enemy never reached the client");
@@ -238,7 +241,7 @@ static void testEnemyStream(Sim *s) {
     CHECK(netEnemyState(&s->a, s->l2.now) == NULL, "host should not hold an enemy sample");
     CHECK(s->b.peer[0].cur.type == NET_STATE, "an enemy packet clobbered the peer sample (type %d)", s->b.peer[0].cur.type);
     /* it moves */
-    netSetEnemy(&s->a, 512, 0, 0, 0, 0, 0);
+    netSetEnemy(&s->a, 512, 0, 0, 0, 0, 0, 0);
     simRun(s, 200, 5);
     e = netEnemyState(&s->b, s->l2.now);
     CHECK(e && e->x == 512, "enemy did not follow: %d", e ? e->x : -1);
@@ -260,7 +263,7 @@ static void testEnemyUnderLoss(Sim *s) {
     simInit(s);
     s->l2.ab.loss = 40; s->l2.ba.loss = 40; s->l2.ab.reord = 1;
     simRun(s, 1500, 5);
-    for (int i = 1; i <= 60; i++) { netSetEnemy(&s->a, i * 10, 0, 0, 0, 0, 0); simRun(s, 50, 5); }
+    for (int i = 1; i <= 60; i++) { netSetEnemy(&s->a, i * 10, 0, 0, 0, 0, 0, 0); simRun(s, 50, 5); }
     const NetPkt *e = netEnemyState(&s->b, s->l2.now);
     CHECK(e && e->x >= 580, "40%% loss: the newest enemy position should win (got %d)", e ? e->x : -1);
     /* never goes backwards: hand the client a packet older than the newest one, and look BEFORE the host sends again */
@@ -323,17 +326,46 @@ static void testEventsBothWays(Sim *s) {
 
 static void testSceneRidesInState(Sim *s) {
     simInit(s);
-    netSetScene(&s->a, 0); netSetScene(&s->b, 1);
+    netSetAnim(&s->a, 0, 0, 0, 0); netSetAnim(&s->b, 1, 0, 0, 0);
     simRun(s, 1000, 5);
     const NetPkt *st = netPeerState(&s->a, 1);
-    CHECK(st && st->aux == 1, "client scene not visible on the host (aux %d)", st ? st->aux : -1);
+    CHECK(st && NET_AUX_SCENE(st->aux) == 1, "client scene not visible on the host (aux %d)", st ? st->aux : -1);
     st = netPeerState(&s->b, 0);
-    CHECK(st && st->aux == 0, "host scene not visible on the client");
+    CHECK(st && NET_AUX_SCENE(st->aux) == 0, "host scene not visible on the client");
+}
+
+static void testAuxPacking(void) {
+    for (int scene = 0; scene < 2; scene++) for (int air = 0; air < 4; air++) for (int at = 0; at < 31; at += 5) for (int sw = 0; sw <= 41; sw += 4) {
+        uint16_t a = NET_AUX(scene, air, at, sw);
+        CHECK(NET_AUX_SCENE(a) == scene && NET_AUX_AIR(a) == air && NET_AUX_AIRT(a) == at && NET_AUX_SWING(a) == sw,
+              "aux %04X: scene %d/%d air %d/%d airT %d/%d swing %d/%d", a, NET_AUX_SCENE(a), scene, NET_AUX_AIR(a), air, NET_AUX_AIRT(a), at, NET_AUX_SWING(a), sw);
+    }
+}
+
+static void testUrgentState(Sim *s) {
+    /* a change of animation state goes out within ~16 ms; a steady swing counter does not make every frame urgent */
+    simInit(s);
+    simRun(s, 1000, 5);
+    uint32_t tx0 = s->a.pktsTx;
+    netSetMe(&s->a, 0, 0, 0, 0, 0, NET_F_GROUND, 0);
+    simRun(s, 100, 1);
+    uint32_t base = s->a.pktsTx - tx0;                          /* 100 ms of idle state */
+    uint32_t t1 = s->a.pktsTx;
+    netSetMe(&s->a, 0, 0, 0, 0, 0, NET_F_GROUND | NET_F_MOVING, 0);   /* starts walking */
+    simRun(s, 20, 1);
+    CHECK(s->a.pktsTx - t1 >= 1, "a state change was not sent at once");
+    const NetPkt *st = netPeerState(&s->b, 0);
+    CHECK(st && (st->flags & NET_F_MOVING), "the far side did not see the new state within 20 ms");
+    uint32_t t2 = s->a.pktsTx;
+    for (int i = 0; i < 40; i++) { netSetAnim(&s->a, 0, 0, 0, 1 + i); simRun(s, 5, 5); }    /* the swing counter ticks: 200 ms */
+    uint32_t swingOnly = s->a.pktsTx - t2;
+    CHECK(swingOnly <= 6, "a running timer made %u packets in 200 ms (should be the normal ~4)", swingOnly);
+    (void)base;
 }
 
 static void testBandwidth2(Sim *s) {
     simInit(s);
-    netSetEnemy(&s->a, 1, 1, 1, 1, 1, 1);
+    netSetEnemy(&s->a, 1, 1, 1, 1, 1, 1, 0);
     simRun(s, 1000, 5);
     uint32_t tx0 = s->a.pktsTx + s->b.pktsTx;
     simRun(s, 1000, 5);
@@ -362,6 +394,8 @@ int main(void) {
     testEventsBothWays(&s);
     testSceneRidesInState(&s);
     testBandwidth2(&s);
+    testAuxPacking();
+    testUrgentState(&s);
     printf("%d checks, %d failures, %ld dropped at a full queue\n", checks, fails, droppedAtQueue);
     return fails ? 1 : 0;
 }

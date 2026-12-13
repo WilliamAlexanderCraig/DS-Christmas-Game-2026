@@ -3,20 +3,21 @@
 #include "net.h"
 
 /* ---- wire format ---------------------------------------------------------------------------------
-   0 type   1 seq   2 player   3 flags
+   0 type   1 seq   2 player (bits 0-1) | idle << 2   3 flags
    4 x_l  5 x_h   6 z_l  7 z_h
-   8 yaw_l 9 yaw_h  10 phase_l 11 phase_h  12 aux_l 13 aux_h          = 14 bytes */
+   8 yaw_l 9 yaw_h  10 phase_l 11 phase_h  12 aux_l 13 aux_h  14 y_l 15 y_h       = 16 bytes */
 int netPack(const NetPkt *p, uint8_t *out) {
     int i = 0;
     out[i++] = p->type;
     out[i++] = p->seq;
-    out[i++] = p->player;
+    out[i++] = (uint8_t)((p->player & 3) | ((p->idle & 63) << 2));
     out[i++] = p->flags;
     out[i++] = (uint8_t)(p->x & 0xFF);        out[i++] = (uint8_t)((uint16_t)p->x >> 8);
     out[i++] = (uint8_t)(p->z & 0xFF);        out[i++] = (uint8_t)((uint16_t)p->z >> 8);
     out[i++] = (uint8_t)(p->yaw & 0xFF);      out[i++] = (uint8_t)(p->yaw >> 8);
     out[i++] = (uint8_t)(p->phase & 0xFF);    out[i++] = (uint8_t)(p->phase >> 8);
     out[i++] = (uint8_t)(p->aux & 0xFF);      out[i++] = (uint8_t)(p->aux >> 8);
+    out[i++] = (uint8_t)(p->y & 0xFF);        out[i++] = (uint8_t)((uint16_t)p->y >> 8);
     return i;
 }
 
@@ -24,13 +25,15 @@ int netUnpack(const uint8_t *in, int len, NetPkt *p) {
     if (!in || !p || len < NET_PKT_BYTES) return 0;
     p->type   = in[0];
     p->seq    = in[1];
-    p->player = in[2];
+    p->player = (uint8_t)(in[2] & 3);
+    p->idle   = (uint8_t)(in[2] >> 2);
     p->flags  = in[3];
     p->x      = (int16_t)((uint16_t)in[4] | ((uint16_t)in[5] << 8));
     p->z      = (int16_t)((uint16_t)in[6] | ((uint16_t)in[7] << 8));
     p->yaw    = (uint16_t)((uint16_t)in[8] | ((uint16_t)in[9] << 8));
     p->phase  = (uint16_t)((uint16_t)in[10] | ((uint16_t)in[11] << 8));
     p->aux    = (uint16_t)((uint16_t)in[12] | ((uint16_t)in[13] << 8));
+    p->y      = (int16_t)((uint16_t)in[14] | ((uint16_t)in[15] << 8));
     return 1;
 }
 
@@ -52,9 +55,11 @@ void netInit(Net *n, const NetLink *link, int role, uint32_t nowMs) {
     n->lastHelloMs = nowMs - NET_HELLO_MS;          /* first pump sends a HELLO immediately */
 }
 
-void netSetMe(Net *n, int x8, int z8, int yaw, int phase, int flags) {
+void netSetMe(Net *n, int x8, int z8, int y8, int yaw, int phase, int flags, int idle64) {
     n->me.x = (int16_t)x8;
     n->me.z = (int16_t)z8;
+    n->me.y = (int16_t)y8;
+    n->me.idle = (uint8_t)(idle64 & 63);
     n->me.yaw = (uint16_t)(yaw & 0x7FFF);
     n->me.phase = (uint16_t)(phase & 0x0FFF);
     n->me.flags = (uint8_t)flags;
@@ -70,11 +75,14 @@ static int netSendPkt(Net *n, NetPkt *p) {
     return 1;
 }
 
-void netSetScene(Net *n, int scene) { n->me.aux = (uint16_t)scene; }
+void netSetAnim(Net *n, int scene, int air, int airT, int swingT1) {
+    n->me.aux = NET_AUX(scene, air, airT, swingT1);
+}
 
-void netSetEnemy(Net *n, int x8, int z8, int yaw, int phase, int flags, int aux) {
+void netSetEnemy(Net *n, int x8, int z8, int yaw, int phase, int flags, int aux, int idle64) {
     NetPkt *e = &n->enemyOut;
     e->type = NET_ENEMY;
+    e->idle = (uint8_t)(idle64 & 63);
     e->x = (int16_t)x8; e->z = (int16_t)z8;
     e->yaw = (uint16_t)(yaw & 0x7FFF);
     e->phase = (uint16_t)(phase & 0x0FFF);
@@ -198,6 +206,12 @@ int netPoll(Net *n, uint32_t nowMs) {
 }
 
 /* ---- transmit ------------------------------------------------------------------------------------ */
+/* what makes a STATE urgent: any flag, the jump layer's state, whether a swing is running, the scene */
+static uint32_t netAnimKey(const NetPkt *p) {
+    return (uint32_t)p->flags | ((uint32_t)NET_AUX_AIR(p->aux) << 8) | ((NET_AUX_SWING(p->aux) != 0) << 10) | ((uint32_t)NET_AUX_SCENE(p->aux) << 11)
+         | ((uint32_t)(NET_AUX_AIR(p->aux) == 1 && NET_AUX_AIRT(p->aux) <= 1) << 13);   /* a take-off that has just (re)started: a double jump */
+}
+
 int netPump(Net *n, uint32_t nowMs) {
     int sent = 0;
     int joined = netJoined(n);
@@ -209,21 +223,34 @@ int netPump(Net *n, uint32_t nowMs) {
         if (netSendPkt(n, &p)) { sent++; n->lastHelloMs = nowMs; n->state = NET_WAIT; }
     }
     if (joined) {
+        /* A STATE goes out every NET_STATE_MS, and ALSO the moment the animation state changes (a jump, a swing, starting
+           or stopping, sprint on/off, picking up the crate): otherwise the far side would start that clip up to 50 ms late
+           and never at the same moment as the player who did it. The timers inside a clip (airT, swing) are not part of the
+           key, so a running swing does not make every frame "urgent". */
         uint32_t sinceState = (uint32_t)(nowMs - n->lastSendMs);
-        if (sinceState >= NET_STATE_MS) {
+        uint32_t key = netAnimKey(&n->me);
+        int due = sinceState >= NET_STATE_MS;
+        int urgent = sinceState >= NET_URGENT_MS && key != n->sentKey;
+        if (due || urgent) {
             NetPkt p = n->me;
             p.type = NET_STATE;
             p.seq = n->seq++;
-            if (netSendPkt(n, &p)) { sent++; n->lastSendMs = nowMs; }
-            if (n->role == NET_ROLE_HOST && n->enemySet) {            /* the enemy rides with every state tick */
+            if (netSendPkt(n, &p)) { sent++; n->lastSendMs = nowMs; n->sentKey = key; }
+            if (due) {
+                for (int i = 0; i < NET_EVENT_PENDING; i++) {         /* repeat events that have only gone out once or twice */
+                    if (!n->evLeft[i]) continue;
+                    n->evLeft[i]--;
+                    if (netSendPkt(n, &n->evOut[i])) sent++;
+                }
+            }
+        }
+        if (n->role == NET_ROLE_HOST && n->enemySet) {                /* the enemy: its own clock, same urgency rule */
+            uint32_t sinceEnemy = (uint32_t)(nowMs - n->lastEnemyMs);
+            uint32_t ek = n->enemyOut.flags;
+            if (sinceEnemy >= NET_STATE_MS || (sinceEnemy >= NET_URGENT_MS && ek != n->sentEnemyKey)) {
                 NetPkt e = n->enemyOut;
                 e.seq = n->eseq++;
-                if (netSendPkt(n, &e)) sent++;
-            }
-            for (int i = 0; i < NET_EVENT_PENDING; i++) {             /* repeat events that have only gone out once or twice */
-                if (!n->evLeft[i]) continue;
-                n->evLeft[i]--;
-                if (netSendPkt(n, &n->evOut[i])) sent++;
+                if (netSendPkt(n, &e)) { sent++; n->lastEnemyMs = nowMs; n->sentEnemyKey = ek; }
             }
         }
     }
