@@ -315,6 +315,44 @@ retries automatically (reset both, start again, up to 3 tries). The retry path i
 Debug builds: `make -f Makefile.bs DEFINES='-Diprintf=printf -DNIFI_STATS'` puts ARM7 counters on the HUD; `-DNIFI_TRACE`
 prints phase markers; `?wifitrace=1` on the player records the first 400 frames in `window.__wifiTrace`.
 
+## 8d. Second round: one shared enemy, fixed colours, the black screen
+
+Reported after the first duo release, all fixed and tested (`tools/run_net_mutants.sh`: 60 checks, 9 of 9 mutants caught;
+two-console runs on `/duo/`):
+
+| Report | Cause | Fix |
+|---|---|---|
+| The two DSes cannot see each other's enemies | each console simulated its own enemy | **The host owns the enemy.** It runs the AI and the fights and sends a `NET_ENEMY` snapshot (x, z, yaw, walk phase, state, swing frame, hit points) with every state tick. The client only draws it, eased like the other player. A client's blow is an event to the host (`EV_HIT_ENEMY`), the enemy's blow on the client is an event to the client (`EV_HURT`), and a kill sends `EV_ENEMY_DIED` with a seed so BOTH consoles drop the same coin burst. The enemy chases whichever player is nearer. |
+| Each console's own character was the same colour, only the remote one differed | the local player was always the original palette and the guest always teal | Player 1 (host) is always the original palette and player 2 (client) always teal, on both consoles (`skelSetPlayerPalette`, `skelDrawPlayerAs`). |
+| Screen goes black after hosting with nobody joined | **my own host "watchdog"** restarted the radio every 7 s (`WSTAT_TXPACKETS` is non-zero for a host that has only beaconed); the restart blocks and the screen stays black | Removed from real builds (`NIFI_HOST_WATCHDOG`, off). Reproduced first: the build with it on is black after ~30 s alone as host, the shipped build is alive after 45 s with "waiting for player 2...". |
+| Enemy at the spawn | home was (-3, 0.6), 3 units from the start | Home is now (-21.5, 5.0), the far west end: 22 units from the spawn, outside his 5.5 notice radius and the 9 leash. Checked with an overview render and a chase test from the far side. |
+
+Found while auditing the two-player code (also fixed):
+
+* **A client never drew the host.** `netPeerState(&net, 1)` was read on both consoles; the host is player 0, so the client was
+  looking at its own empty slot. Now `1 - mpNet.player`.
+* **Coins were counted into the wrong player.** A pickup incremented `coinCount` on BOTH consoles, and the host also awarded the
+  guest's coins from a guessed position. Now each console decides its own pickups (it knows its own height) and sends `EV_COIN`
+  with the coin's position and scene; the other console removes that coin and counts it for the other player (HUD: `coins 2  p2 1`
+  on the host, `coins 1  p1 2` on the client).
+* **Events were fire-and-forget.** The radio has no acknowledgements, so one lost packet was one lost hit or coin. Every event now goes out
+  four times (now and on the next three state ticks) and is de-duplicated on arrival (a recycled seq number expires after 1 s, tested).
+  At 30% loss each way 197 of 200 events arrived, each exactly once.
+* **Scenes.** A STATE packet now carries the sender's scene. A player in the snow yard is not drawn in the meadow, coin events from
+  another scene only count, and the enemy is frozen (flag `NET_E_AWAY`, "he sleeps: the host is away") while the host is not in the
+  meadow, because the enemy's collision and path grid are the meadow's. Tested with host in the snow yard and client in the meadow.
+* The client spawns 0.8 beside the host instead of inside him. The radio rx ring is 16 deep (a STATE, an ENEMY and repeated events can land in one frame).
+* The status row says what the link is doing: `mp H waiting for p2..`, `searching..`, `joining..`, and a message when the other player joins or leaves.
+
+How it was tested on two consoles (all on the duo page, production ROM unless noted):
+
+1. Lone host for 45 s: alive, "waiting for player 2...". The same ROM built with `-DNIFI_HOST_WATCHDOG` is black.
+2. Linked: both screens show the original-palette player 1 and the teal player 2; HUD counters mirror each other.
+3. A test ROM with the enemy back at the spawn (`-DENEMY_HOME_X=-3.0f -DENEMY_HOME_Z=0.6f`): both consoles show him in the same place; player 2 killed him in three
+   blows; both enemy bars empty, the same coins on both screens, `everKilled` on both ("open the east door" objective).
+4. Same ROM, player 1 walked away: the enemy went for player 2, whose console applied the blows and respawned him ("he got you").
+5. `-DSCRIPT_START_SCENE=SC_SNOW` host with a meadow client: no ghost players, enemy frozen, no crash.
+
 ## 9. Decisions needed from the user
 
 1. **2 players only, or up to 4?** (2 is much cheaper: direct transfers, one remote actor to draw and interpolate.)

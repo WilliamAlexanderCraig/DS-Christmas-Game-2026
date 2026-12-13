@@ -23,7 +23,7 @@
 #define NET_STATE_MS    50          /* 20 Hz */
 #define NET_HELLO_MS    250
 
-enum { NET_HELLO = 1, NET_STATE = 2, NET_EVENT = 3, NET_BYE = 4 };
+enum { NET_HELLO = 1, NET_STATE = 2, NET_EVENT = 3, NET_BYE = 4, NET_ENEMY = 5 };
 enum { NET_ROLE_HOST = 0, NET_ROLE_CLIENT = 1 };
 enum { NET_IDLE = 0, NET_WAIT = 1, NET_JOINED = 2 };
 
@@ -35,6 +35,18 @@ enum {
     NET_F_CARRY  = 1 << 3,
     NET_F_DEAD   = 1 << 4
 };
+
+/* the shared enemy (host -> client, one NET_ENEMY packet per tick). The host owns the enemy: it runs the AI and the
+   fights; the client only draws what arrives.  flags: bits 0-1 state (0 alive, 1 dying, 2 gone), bit 2 swinging,
+   bit 3 hit-flash, bits 4-6 hit points, bit 7 frozen (the host is not in the meadow).  aux = swing frame. */
+enum {
+    NET_E_SWING  = 1 << 2,
+    NET_E_FLASH  = 1 << 3,
+    NET_E_HP_SH  = 4,                   /* 3 bits */
+    NET_E_AWAY   = 1 << 7
+};
+#define NET_E_STATE(f) ((f) & 3)
+#define NET_E_HP(f)    (((f) >> NET_E_HP_SH) & 7)
 
 typedef struct {
     uint8_t  type, seq, player, flags;
@@ -57,6 +69,10 @@ typedef struct {
     int16_t  x, z;
 } NetEvent;
 #define NET_EVENT_QUEUE 8
+#define NET_EVENT_PENDING 6              /* one-shot events still being repeated */
+#define NET_EVENT_REPEATS 3              /* extra copies after the first (the radio has no acknowledgements) */
+#define NET_EVENT_SEEN    12             /* recent event ids remembered, to drop the copies */
+#define NET_EVENT_SEEN_MS 1000           /* ... for this long (the copies arrive within ~150 ms) */
 
 typedef struct {
     int      live;
@@ -79,6 +95,17 @@ typedef struct {
     uint32_t pktsRx, pktsTx, pktsDropped;
     NetEvent ev[NET_EVENT_QUEUE];
     int      evHead, evTail;
+    /* events are sent NET_EVENT_REPEATS + 1 times (one copy per state tick) and de-duplicated on arrival */
+    NetPkt   evOut[NET_EVENT_PENDING];
+    uint8_t  evLeft[NET_EVENT_PENDING];
+    uint16_t evSeen[NET_EVENT_SEEN];
+    uint32_t evSeenAt[NET_EVENT_SEEN];             /* when: a seq number comes round again every 256 sends, so entries expire */
+    int      evSeenN;
+    uint32_t evDup;                  /* copies dropped (counter) */
+    /* the shared enemy */
+    NetPkt   enemyOut;  int enemySet;                    /* host: the snapshot to broadcast */
+    NetPkt   enemyIn;   int enemyHave; uint32_t enemyMs; uint8_t enemySeq;   /* client: the last one that arrived */
+    uint8_t  eseq;
 } Net;
 
 int  netPack(const NetPkt *p, uint8_t *out);                 /* returns NET_PKT_BYTES */
@@ -86,7 +113,11 @@ int  netUnpack(const uint8_t *in, int len, NetPkt *p);       /* 1 = ok */
 
 void netInit(Net *n, const NetLink *link, int role, uint32_t nowMs);
 void netSetMe(Net *n, int x8, int z8, int yaw, int phase, int flags);
-void netSendEvent(Net *n, int eventId, int aux, uint32_t nowMs);
+void netSendEvent(Net *n, int eventId, int aux, uint32_t nowMs);            /* at my own position */
+void netSendEventAt(Net *n, int eventId, int aux, int x8, int z8);          /* at a world position (e.g. where the enemy stood) */
+void netSetScene(Net *n, int scene);                         /* which scene I am in (rides in every STATE) */
+void netSetEnemy(Net *n, int x8, int z8, int yaw, int phase, int flags, int aux);   /* host: the enemy to broadcast */
+const NetPkt *netEnemyState(const Net *n, uint32_t nowMs);   /* client: the enemy, or NULL if none / stale */
 int  netPoll(Net *n, uint32_t nowMs);                        /* receive + timeouts, returns packets handled */
 int  netPump(Net *n, uint32_t nowMs);                        /* periodic HELLO/STATE, returns 1 if something went out */
 

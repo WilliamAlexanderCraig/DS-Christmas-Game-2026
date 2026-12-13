@@ -70,19 +70,63 @@ static int netSendPkt(Net *n, NetPkt *p) {
     return 1;
 }
 
-void netSendEvent(Net *n, int eventId, int aux, uint32_t nowMs) {
-    NetPkt p = n->me;                     /* carry the position the event happened at */
-    (void)nowMs;
+void netSetScene(Net *n, int scene) { n->me.aux = (uint16_t)scene; }
+
+void netSetEnemy(Net *n, int x8, int z8, int yaw, int phase, int flags, int aux) {
+    NetPkt *e = &n->enemyOut;
+    e->type = NET_ENEMY;
+    e->x = (int16_t)x8; e->z = (int16_t)z8;
+    e->yaw = (uint16_t)(yaw & 0x7FFF);
+    e->phase = (uint16_t)(phase & 0x0FFF);
+    e->flags = (uint8_t)flags;
+    e->aux = (uint16_t)aux;
+    n->enemySet = 1;
+}
+
+const NetPkt *netEnemyState(const Net *n, uint32_t nowMs) {
+    if (!n->enemyHave || (uint32_t)(nowMs - n->enemyMs) > NET_TIMEOUT_MS) return 0;
+    return &n->enemyIn;
+}
+
+/* An event leaves immediately and then twice more on the next state ticks: the radio gives no acknowledgements, so a
+   single packet would be lost 1 time in 10 on a busy channel. Every copy carries the same seq; the receiver keeps the
+   last few and drops repeats. */
+void netSendEventAt(Net *n, int eventId, int aux, int x8, int z8) {
+    NetPkt p = n->me;
     p.type = NET_EVENT;
     p.seq = n->seq++;
+    p.x = (int16_t)x8; p.z = (int16_t)z8;
     p.aux = (uint16_t)(((eventId & 0xFF) << 8) | (aux & 0xFF));      /* EVENT: high byte = id, low byte = value */
     netSendPkt(n, &p);
+    for (int i = 0; i < NET_EVENT_PENDING; i++)
+        if (!n->evLeft[i]) { n->evOut[i] = p; n->evLeft[i] = NET_EVENT_REPEATS; break; }   /* a full table just means no repeats */
+}
+
+void netSendEvent(Net *n, int eventId, int aux, uint32_t nowMs) {
+    (void)nowMs;
+    netSendEventAt(n, eventId, aux, n->me.x, n->me.z);
 }
 
 /* ---- receive ------------------------------------------------------------------------------------- */
 static void netAccept(Net *n, const NetPkt *p, uint32_t nowMs) {
     if (p->player == n->player || p->player >= NET_MAX_PLAYERS) { n->pktsDropped++; return; }
+    if (p->type == NET_ENEMY) {                                       /* the host's enemy: only a client listens */
+        if (n->role != NET_ROLE_CLIENT || p->player != 0) { n->pktsDropped++; return; }
+        if (n->enemyHave) {
+            int8_t d = (int8_t)(uint8_t)(p->seq - n->enemySeq);
+            if (d <= 0) { n->pktsDropped++; return; }                 /* old or duplicate */
+        }
+        n->enemyIn = *p; n->enemySeq = p->seq; n->enemyMs = nowMs; n->enemyHave = 1;
+        n->pktsRx++;
+        return;
+    }
     if (p->type == NET_EVENT) {                                       /* events are not state: queue and go */
+        uint16_t key = (uint16_t)((p->player << 8) | p->seq);
+        for (int i = 0; i < NET_EVENT_SEEN && i < n->evSeenN; i++)
+            if (n->evSeen[i] == key && (uint32_t)(nowMs - n->evSeenAt[i]) < NET_EVENT_SEEN_MS) { n->evDup++; return; }   /* a repeat */
+        n->evSeen[n->evSeenN % NET_EVENT_SEEN] = key;
+        n->evSeenAt[n->evSeenN % NET_EVENT_SEEN] = nowMs;
+        n->evSeenN++;
         int next = (n->evHead + 1) % NET_EVENT_QUEUE;
         if (next != n->evTail) {
             NetEvent *e = &n->ev[n->evHead];
@@ -126,6 +170,7 @@ int netPoll(Net *n, uint32_t nowMs) {
             if (p.player < NET_MAX_PLAYERS && p.player != n->player && n->peer[p.player].live) {
                 n->peer[p.player].live = 0;
                 n->peer[p.player].have = 0;
+                n->enemyHave = 0;
                 n->leaves++;
                 if (n->role == NET_ROLE_CLIENT) n->state = NET_WAIT;  /* the host left: show "waiting" */
                 else n->state = NET_WAIT;
@@ -142,6 +187,7 @@ int netPoll(Net *n, uint32_t nowMs) {
         if ((uint32_t)(nowMs - peer->lastMs) > NET_TIMEOUT_MS) {
             peer->live = 0;
             peer->have = 0;
+            n->enemyHave = 0;
             n->leaves++;
             if (n->role == NET_ROLE_CLIENT) n->state = NET_WAIT;
             else if (netPeerCount(n) == 0) n->state = NET_WAIT;
@@ -169,6 +215,16 @@ int netPump(Net *n, uint32_t nowMs) {
             p.type = NET_STATE;
             p.seq = n->seq++;
             if (netSendPkt(n, &p)) { sent++; n->lastSendMs = nowMs; }
+            if (n->role == NET_ROLE_HOST && n->enemySet) {            /* the enemy rides with every state tick */
+                NetPkt e = n->enemyOut;
+                e.seq = n->eseq++;
+                if (netSendPkt(n, &e)) sent++;
+            }
+            for (int i = 0; i < NET_EVENT_PENDING; i++) {             /* repeat events that have only gone out once or twice */
+                if (!n->evLeft[i]) continue;
+                n->evLeft[i]--;
+                if (netSendPkt(n, &n->evOut[i])) sent++;
+            }
         }
     }
     return sent;

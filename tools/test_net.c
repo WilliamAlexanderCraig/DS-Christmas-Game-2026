@@ -219,6 +219,129 @@ static void testOneSidedStart(Sim *s) {
     CHECK(netJoined(&s->b), "client did not join once the host appeared");
 }
 
+
+/* ---- the shared enemy and reliable events ---------------------------------------------------------- */
+static void testEnemyStream(Sim *s) {
+    simInit(s);
+    simRun(s, 1000, 5);
+    CHECK(netEnemyState(&s->b, s->l2.now) == NULL, "client has an enemy before the host sent one");
+    netSetEnemy(&s->a, 300, -600, 12000, 2048, 1 << 2 | (3 << NET_E_HP_SH), 9);
+    simRun(s, 200, 5);
+    const NetPkt *e = netEnemyState(&s->b, s->l2.now);
+    CHECK(e != NULL, "enemy never reached the client");
+    if (e) {
+        CHECK(e->x == 300 && e->z == -600 && e->yaw == 12000 && e->phase == 2048, "enemy fields %d,%d %u %u", e->x, e->z, e->yaw, e->phase);
+        CHECK(NET_E_HP(e->flags) == 3 && (e->flags & NET_E_SWING) && NET_E_STATE(e->flags) == 0, "enemy flags %02X", e->flags);
+        CHECK(e->aux == 9, "enemy aux %u", e->aux);
+    }
+    /* the host never accepts an enemy, and an enemy packet is not a player */
+    CHECK(netEnemyState(&s->a, s->l2.now) == NULL, "host should not hold an enemy sample");
+    CHECK(s->b.peer[0].cur.type == NET_STATE, "an enemy packet clobbered the peer sample (type %d)", s->b.peer[0].cur.type);
+    /* it moves */
+    netSetEnemy(&s->a, 512, 0, 0, 0, 0, 0);
+    simRun(s, 200, 5);
+    e = netEnemyState(&s->b, s->l2.now);
+    CHECK(e && e->x == 512, "enemy did not follow: %d", e ? e->x : -1);
+    /* stale: asked later than NET_TIMEOUT_MS after the last packet, with nothing polled in between */
+    CHECK(netEnemyState(&s->b, s->l2.now + NET_TIMEOUT_MS + 500) == NULL, "a stale enemy must not be drawn");
+    /* an enemy packet aimed at the HOST (a stray, or a client that mis-sends one) is ignored */
+    {
+        NetPkt stray = { NET_ENEMY, 1, 1, 0, 99, 99, 0, 0, 0 };
+        uint8_t buf[NET_PKT_BYTES]; netPack(&stray, buf);
+        Ctx c = { &s->l2, 1 };
+        s->l2.ba.n = 0;
+        send_cb(buf, NET_PKT_BYTES, &c);
+        s->l2.now += 5; netPoll(&s->a, s->l2.now);
+        CHECK(netEnemyState(&s->a, s->l2.now) == NULL, "the host accepted an enemy packet");
+    }
+}
+
+static void testEnemyUnderLoss(Sim *s) {
+    simInit(s);
+    s->l2.ab.loss = 40; s->l2.ba.loss = 40; s->l2.ab.reord = 1;
+    simRun(s, 1500, 5);
+    for (int i = 1; i <= 60; i++) { netSetEnemy(&s->a, i * 10, 0, 0, 0, 0, 0); simRun(s, 50, 5); }
+    const NetPkt *e = netEnemyState(&s->b, s->l2.now);
+    CHECK(e && e->x >= 580, "40%% loss: the newest enemy position should win (got %d)", e ? e->x : -1);
+    /* never goes backwards: hand the client a packet older than the newest one, and look BEFORE the host sends again */
+    const NetPkt *cur = netEnemyState(&s->b, s->l2.now);
+    int curX = cur ? cur->x : -1;
+    NetPkt old = { NET_ENEMY, (uint8_t)(s->b.enemySeq - 5), 0, 0, -5, 0, 0, 0, 0 };
+    uint8_t buf[NET_PKT_BYTES]; netPack(&old, buf);
+    Ctx c = { &s->l2, 0 };
+    s->l2.ab.n = 0; s->l2.ab.loss = 0; s->l2.ab.lat = 0; s->l2.ab.reord = 0;
+    send_cb(buf, NET_PKT_BYTES, &c);
+    s->l2.now += 1; netPoll(&s->b, s->l2.now);
+    e = netEnemyState(&s->b, s->l2.now);
+    CHECK(e && e->x == curX, "an old enemy packet overwrote a newer one (%d -> %d)", curX, e ? e->x : -1);
+}
+
+static void testEventsReliable(Sim *s) {
+    /* 30% loss each way: with 4 copies an event is lost 0.3^4 = 0.8%; 200 events must nearly all arrive, each exactly once */
+    simInit(s);
+    simRun(s, 1000, 5);
+    s->l2.ab.loss = 30; s->l2.ba.loss = 30;
+    int got[256] = {0}, sent = 200, dupes = 0;
+    for (int i = 0; i < sent; i++) {
+        netSendEventAt(&s->a, 3, i & 0xFF, i, -i);
+        simRun(s, 250, 5);
+        NetEvent e;
+        while (netPopEvent(&s->b, &e)) { if (e.value == (i & 0xFF) && e.x == i && e.z == -i) { if (got[i & 0xFF]++) dupes++; } }
+    }
+    int arrived = 0; for (int i = 0; i < sent; i++) arrived += got[i] > 0;
+    CHECK(dupes == 0, "%d events were delivered twice", dupes);
+    CHECK(arrived >= 193, "only %d of %d events arrived under 30%% loss", arrived, sent);
+    printf("  events under 30%% loss: %d/%d arrived once each, %u copies dropped\n", arrived, sent, s->b.evDup);
+}
+
+static void testEventDedupeExpires(Sim *s) {
+    /* the same seq number coming round again 256 sends later must NOT be taken for a repeat */
+    simInit(s);
+    simRun(s, 1000, 5);
+    NetEvent e;
+    for (int round = 0; round < 3; round++) {
+        s->a.seq = 77;                                         /* force the same seq each round */
+        netSendEventAt(&s->a, 4, round, 1, 1);
+        simRun(s, 1500, 5);
+        int ok = netPopEvent(&s->b, &e);
+        CHECK(ok && e.value == round, "round %d: event with a recycled seq was dropped as a duplicate", round);
+        while (netPopEvent(&s->b, &e)) {}
+    }
+}
+
+static void testEventsBothWays(Sim *s) {
+    simInit(s);
+    simRun(s, 1000, 5);
+    netSendEventAt(&s->b, 2, 1, 50, 60);                          /* client -> host: I hit the enemy */
+    netSendEventAt(&s->a, 4, 1, 70, 80);                          /* host -> client: the enemy hit you */
+    simRun(s, 400, 5);
+    NetEvent e; int h = 0, c = 0;
+    while (netPopEvent(&s->a, &e)) { if (e.id == 2 && e.x == 50) h++; }
+    while (netPopEvent(&s->b, &e)) { if (e.id == 4 && e.x == 70) c++; }
+    CHECK(h == 1 && c == 1, "each event should arrive exactly once (host %d, client %d)", h, c);
+}
+
+static void testSceneRidesInState(Sim *s) {
+    simInit(s);
+    netSetScene(&s->a, 0); netSetScene(&s->b, 1);
+    simRun(s, 1000, 5);
+    const NetPkt *st = netPeerState(&s->a, 1);
+    CHECK(st && st->aux == 1, "client scene not visible on the host (aux %d)", st ? st->aux : -1);
+    st = netPeerState(&s->b, 0);
+    CHECK(st && st->aux == 0, "host scene not visible on the client");
+}
+
+static void testBandwidth2(Sim *s) {
+    simInit(s);
+    netSetEnemy(&s->a, 1, 1, 1, 1, 1, 1);
+    simRun(s, 1000, 5);
+    uint32_t tx0 = s->a.pktsTx + s->b.pktsTx;
+    simRun(s, 1000, 5);
+    uint32_t tx = s->a.pktsTx + s->b.pktsTx - tx0;
+    CHECK(tx >= 55 && tx <= 65, "with the enemy: packets/s %u outside 55..65", tx);
+    printf("  with the enemy: %u packets/s, %u bytes/s\n", tx, tx * NET_PKT_BYTES);
+}
+
 int main(void) {
     Sim s;
     srand(1234);
@@ -232,6 +355,13 @@ int main(void) {
     testBandwidth(&s);
     testEvents(&s);
     testOneSidedStart(&s);
+    testEnemyStream(&s);
+    testEnemyUnderLoss(&s);
+    testEventsReliable(&s);
+    testEventDedupeExpires(&s);
+    testEventsBothWays(&s);
+    testSceneRidesInState(&s);
+    testBandwidth2(&s);
     printf("%d checks, %d failures, %ld dropped at a full queue\n", checks, fails, droppedAtQueue);
     return fails ? 1 : 0;
 }

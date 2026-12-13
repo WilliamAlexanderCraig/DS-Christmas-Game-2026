@@ -23,7 +23,7 @@
 
 #define NIFI_GAME_ID  0x47494654u        /* 'GIFT' */
 #define NIFI_CHANNEL  6
-#define NIFI_RING     4
+#define NIFI_RING     16                  /* room for a burst: STATE + ENEMY + repeated events can land in one frame */
 #ifndef NIFI_SLOT_BYTES
 #define NIFI_SLOT_BYTES NET_PKT_BYTES   /* size announced for the CMD/REPLY slots */
 #endif
@@ -127,12 +127,14 @@ int nifiStart(int role) {
    finishes. */
 void nifiPoll(void) {
     if (!nifiOn) return;
-    if (nifiRole == NET_ROLE_HOST) {                                  /* the ARM7 runs the beacon: only watch for a stall */
-        /* A host that has ANSWERED somebody (TX counts auth / assoc responses, not beacons) but has never received a
-           single game packet back has missed its post-beacon window: in the browser emulation it then stays deaf and
-           silent for good, even when its own AID mask shows the client. Restarting the radio puts it back on the air and
-           the client, which keeps retrying, joins on the second go. Only frames the host itself sent count, so foreign
-           beacons from other DSes never trigger it. */
+    if (nifiRole == NET_ROLE_HOST) {                                  /* the ARM7 runs the beacon */
+#ifdef NIFI_HOST_WATCHDOG
+        /* OFF in real builds. Restarting the radio when no client packet arrives sounded like a cure for a host that goes
+           deaf in the browser emulator, but WSTAT_TXPACKETS is non-zero for a host that has only ever beaconed, so a host
+           waiting for a friend restarted its radio every 7 s. The restart blocks for seconds and leaves the screen BLACK
+           (user report: "the screen goes black when you host and nobody joins"). The emulator-only race is handled by the
+           duo page instead (it resets both consoles and tries again), where a restart cannot hurt a real player. Kept
+           behind this define so the regression test can prove the black screen comes back with it on. */
         int answered = Wifi_GetStats(WSTAT_TXPACKETS) > 0;
         if (!answered || cbCalls > 0) { nifiStall = 0; return; }
         if (++nifiStall < NIFI_HOST_STALL_FRAMES) return;
@@ -140,6 +142,7 @@ void nifiPoll(void) {
         nifiRestarts++;
         nifiStop();
         nifiStart(NET_ROLE_HOST);
+#endif
         return;
     }
 

@@ -430,13 +430,18 @@ static int coinCount;
 static Peer guest;                      /* drawn from the last state that arrived */
 static Net  mpNet;                      /* the session (idle until a link exists) */
 static int  mpOn;                       /* a multiplayer session is running */
-static int  guestCoins;                 /* coins the other player picked up (host decides) */
+static int  guestCoins;                 /* coins the other player picked up (they tell us; we never guess) */
+static int  guestScene;                 /* which scene the other player is in (it rides in every STATE) */
+static int  guestPalette = SKEL_PAL_TEAL;/* player 1 is always the original colours, player 2 always teal: on BOTH consoles */
+enum { EV_COIN = 1, EV_HIT_ENEMY = 2, EV_ENEMY_DIED = 3, EV_HURT = 4 };   /* net events (net.h: id + one value byte + a position) */
 static int  bootMenu = 1;               /* the A/X/B choice on boot */
 static int  hudReset;                   /* ask hudUpdate to redraw the static text */
 
 
-#define ENEMY_HOME_X (-3.0f)
-#define ENEMY_HOME_Z   0.6f
+#ifndef ENEMY_HOME_X                    /* (tests override both to put him next to the spawn) */
+#define ENEMY_HOME_X (-21.5f)           /* the far, west end of the meadow: the spawn at (0, 0) is 22 units from him, outside */
+#define ENEMY_HOME_Z   5.0f             /* his 5.5 notice radius and the 9 leash, so a new game always starts safe */
+#endif
 static int erespawnT;
 
 static float ex, ez, ey, evy;
@@ -459,8 +464,9 @@ static void say(const char *s, int frames) {
     msgTimer = frames;
 }
 
+static int spawnSide;                    /* multiplayer: the client stands 0.8 beside the host, not inside him */
 static void respawn(void) {
-    px = spawnX; py = 0.0f; pz = spawnZ;
+    px = spawnX; py = 0.0f; pz = spawnZ + (spawnSide ? 0.8f : 0.0f);
     vy = 0.0f; yawI = spawnYaw; faceTarget = spawnYaw; grounded = 1; jumpsLeft = 2;    /* facing into the scene */
     hp = MAX_HP; invuln = 60; standBox = -1;
     camX = px; camY = py; camZ = pz; camYawI = camYawGoal = yawI; camDist = CAM_DIST;
@@ -995,32 +1001,19 @@ static void updateCoins(void) {
         }
         if (c->age < 255) c->age++;
         float dx = px - c->x, dz = pz - c->z;
-        float gdx = 0.0f, gdz = 0.0f;
-        int nearMe = !(dx > 1.5f || dx < -1.5f || dz > 1.5f || dz < -1.5f);
-        int nearGuest = 0;
-        if (mpOn && guest.live) {                                 /* the guest is a second player for everything below */
-            gdx = guest.x - c->x; gdz = guest.z - c->z;
-            nearGuest = !(gdx > 1.5f || gdx < -1.5f || gdz > 1.5f || gdz < -1.5f);
-        }
-        if (!nearMe && !nearGuest) continue;                      /* nowhere near either player: skip the maths */
+        if (dx > 1.5f || dx < -1.5f || dz > 1.5f || dz < -1.5f) continue;     /* nowhere near me: skip the maths */
         float d2 = dx * dx + dz * dz;
         int level = c->y > py - 0.25f && c->y < py + PLAYER_H;       /* roughly at body height */
         if (c->rest && level && c->age > 30 && d2 < 0.9f * 0.9f && d2 > 0.0001f) {   /* a little magnet once it has settled */
             c->x += dx * 0.07f; c->z += dz * 0.07f;
         }
-        /* Multiplayer: the HOST awards every coin, for both players, from the guest's last position. The
-           client never decides - it applies the EVENT the host sends (see handleNetEvents). */
-        int mineNow = nearMe && level && c->age > 22 && d2 < 0.5f * 0.5f;
-        int guestNow = 0;
-        if (nearGuest) {
-            float gd2 = gdx * gdx + gdz * gdz;
-            if (gd2 < 0.5f * 0.5f && c->age > 22) {
-                float gy = groundAt(guest.x, guest.z, 0.0f);
-                guestNow = c->y > gy - 0.25f && c->y < gy + PLAYER_H;
-            }
+        /* Multiplayer: every console decides its OWN pickups (it knows its own height exactly) and tells the other, which
+           removes the coin nearest to where it lay and counts it for that player (EV_COIN). The old rule also let the
+           host award the guest's coins from a guessed position, and counted a pickup into the wrong player's total. */
+        if (c->age > 22 && level && d2 < 0.5f * 0.5f) {
+            c->on = 0; coinCount++; say("coin!", 25);
+            if (mpOn) netSendEventAt(&mpNet, EV_COIN, scene, q8(c->x), q8(c->z));
         }
-        if (mineNow) { c->on = 0; coinCount++; say("coin!", 25); if (mpOn) netSendEvent(&mpNet, 1, 0, (uint32_t)frame * 16u); }
-        else if (guestNow) { c->on = 0; guestCoins++; if (mpOn) netSendEvent(&mpNet, 1, 0, (uint32_t)frame * 16u); }
     }
 }
 
@@ -1133,18 +1126,49 @@ static float enemyMoveBy(float dx, float dz) {
 
 static float fsqrt(float v) { return v <= 0.0f ? 0.0f : (float)sqrtf32(floattof32(v)) / 4096.0f; }
 
+/* The enemy hit ME (a swing that landed). From the enemy's position (fx, fz): one hit point, a shove away from him, a
+   moment of invulnerability. Called for the local enemy, and on a client when the host says its enemy landed a blow. */
+static void hurtPlayer(float fx, float fz) {
+    if (invuln) return;
+    float dxp = px - fx, dzp = pz - fz, d = fsqrt(dxp * dxp + dzp * dzp);
+    hp--; invuln = 70;
+    float inv = d > 0.001f ? 1.0f / d : 0.0f;
+    pushPlayer(dxp * inv * 0.10f, dzp * inv * 0.10f);
+    if (hp <= 0) { respawn(); say("he got you. try again.", 120); }
+    else say("that hurt.", 60);
+}
+
+/* Who is he after? With a second player on the host he goes for whoever is nearer (the guest's position is the smoothed
+   copy of what the other console sent). Everything below uses tgX/tgZ/tgY, never px/pz/py directly. */
+static float tgX, tgZ, tgY; static int tgGuest;
+static int guestInMeadow(void) { return mpOn && guest.live && guestScene == SC_MEADOW; }
+static void enemyPickTarget(void) {
+    tgX = px; tgZ = pz; tgY = py; tgGuest = 0;
+#ifndef SCRIPT_EFUZZ
+    if (guestInMeadow() && mpNet.role == NET_ROLE_HOST) {
+        float gy = groundAt(guest.x, guest.z, 0.0f);
+        if (dist2(guest.x, guest.z, ex, ez) < dist2(px, pz, ex, ez)) { tgX = guest.x; tgZ = guest.z; tgY = gy; tgGuest = 1; }
+    }
+#endif
+}
+static int anyoneNear(float x, float z, float r) {                      /* is a player (in the meadow) within r of (x, z)? */
+    if (inMeadow() && dist2(px, pz, x, z) < r * r) return 1;
+    return guestInMeadow() && dist2(guest.x, guest.z, x, z) < r * r;
+}
+
 static void enemyStartSearch(void) {
     int sx, sz, gx, gz;
     navCellOf(q8(ex), q8(ez), &sx, &sz);
     if (navBlockedAt(q8(ex), q8(ez)) && !navNearestFree(q8(ex), q8(ez), 4, &sx, &sz)) { eHavePath = 0; eSearching = 0; return; }
-    navCellOf(q8(px), q8(pz), &gx, &gz);
-    if (navBlockedAt(q8(px), q8(pz)) && !navNearestFree(q8(px), q8(pz), 8, &gx, &gz)) { eHavePath = 0; eSearching = 0; return; }   /* you are on a hill or ledge: aim for the foot of it */
+    navCellOf(q8(tgX), q8(tgZ), &gx, &gz);
+    if (navBlockedAt(q8(tgX), q8(tgZ)) && !navNearestFree(q8(tgX), q8(tgZ), 8, &gx, &gz)) { eHavePath = 0; eSearching = 0; return; }   /* you are on a hill or ledge: aim for the foot of it */
     navStart(sx, sz, gx, gz);
     eSearching = 1;
 }
 
 static void enemyAlive(void) {
-    float dxp = px - ex, dzp = pz - ez, d2 = dxp * dxp + dzp * dzp;
+    enemyPickTarget();
+    float dxp = tgX - ex, dzp = tgZ - ez, d2 = dxp * dxp + dzp * dzp;
 #ifdef SCRIPT_EFUZZ
     const float aggroR = 1000.0f;
 #else
@@ -1163,26 +1187,23 @@ static void enemyAlive(void) {
     if (eAtkT) {                                                             /* mid-swing: stand and face you */
         eyaw = angleOf(dxp, dzp);
         if (++eAtkT == THROW_RELEASE_FRAME) {
-            float ady = py - ey; if (ady < 0) ady = -ady;
+            float ady = tgY - ey; if (ady < 0) ady = -ady;
 #ifndef SCRIPT_EFUZZ
-            if (dist < ENEMY_REACH + 0.15f && ady < 0.9f && !invuln) {
-                hp--; invuln = 70;
-                float inv = dist > 0.001f ? 1.0f / dist : 0.0f;
-                pushPlayer(dxp * inv * 0.10f, dzp * inv * 0.10f);
-                if (hp <= 0) { respawn(); say("he got you. try again.", 120); }
-                else say("that hurt.", 60);
+            if (dist < ENEMY_REACH + 0.15f && ady < 0.9f) {
+                if (tgGuest) netSendEventAt(&mpNet, EV_HURT, 1, q8(ex), q8(ez));      /* the other console applies the blow to its player */
+                else hurtPlayer(ex, ez);
             }
 #endif
         }
         if (eAtkT >= THROW_FRAMES) { eAtkT = 0; eatkCool = 40; }
     } else if (eAggro) {
-        float ady = py - ey; if (ady < 0) ady = -ady;
+        float ady = tgY - ey; if (ady < 0) ady = -ady;
         if (dist < ENEMY_REACH && ady < 0.9f && eatkCool == 0) { eAtkT = 1; eyaw = angleOf(dxp, dzp); }
         else if (dist > 0.62f) {
-            float tx = px, tz = pz;                                          /* where to walk: straight at you ... */
+            float tx = tgX, tz = tgZ;                                          /* where to walk: straight at you ... */
 #ifndef SCRIPT_EMUTANT
 #ifndef SCRIPT_ENOPATH
-            if (!navLos(q8(ex), q8(ez), q8(px), q8(pz))) {                   /* ... unless something is in the way */
+            if (!navLos(q8(ex), q8(ez), q8(tgX), q8(tgZ))) {                   /* ... unless something is in the way */
                 if (eSearching) {
                     int r = navStep(NAV_BUDGET);
                     if (r == 1) { eHavePath = 1; ePathI = 0; eSearching = 0; eLastExp = navExpanded(); }
@@ -1207,7 +1228,7 @@ static void enemyAlive(void) {
             } else { eHavePath = 0; eRepathT = 0; }
 #endif
 #endif
-            eDbgTX = tx; eDbgTZ = tz; eDbgMode = eHavePath ? 2 : (navLos(q8(ex), q8(ez), q8(px), q8(pz)) ? 1 : 3);
+            eDbgTX = tx; eDbgTZ = tz; eDbgMode = eHavePath ? 2 : (navLos(q8(ex), q8(ez), q8(tgX), q8(tgZ)) ? 1 : 3);
             float dx = tx - ex, dz = tz - ez, dl = fsqrt(dx * dx + dz * dz);
             if (dl > 0.001f) {
                 int want = angleOf(dx, dz);
@@ -1246,7 +1267,7 @@ static void updateEnemy(void) {
         if (--edieTimer <= 0) { estate = 2; erespawnT = 0; }
     } else if (estate == 2) {
         /* it comes back after a while, but not in your face: that is the coin source */
-        if (++erespawnT > 900 && dist2(px, pz, ENEMY_HOME_X, ENEMY_HOME_Z) > 25.0f) {
+        if (++erespawnT > 900 && !anyoneNear(ENEMY_HOME_X, ENEMY_HOME_Z, 5.0f)) {
             estate = 0; ehp = ENEMY_HP; ex = ENEMY_HOME_X; ez = ENEMY_HOME_Z; eflash = 20; eatkCool = 60;
             eHavePath = 0; eSearching = 0; eAtkT = 0; eMove = 0; eRepathT = 0;
         }
@@ -1325,6 +1346,28 @@ static void doUse(void) {
 
 /* X plays the same swing as the throw; the hit is decided at the release frame, when the
    arm is passing through, using where you and the enemy are THEN. */
+/* The enemy took a hit. Only the console that owns him (the host, or a single-player game) calls this. When it kills him
+   both consoles drop the SAME coin burst: the position and a seed go over in EV_ENEMY_DIED, so no coin is ever "somewhere
+   else" on the other screen. */
+static void dropCoinsSeeded(int x8, int z8, int seed) {
+    rngState = 0x2545F491u ^ ((u32)seed * 2654435761u);
+    dropCoins((float)x8 / 256.0f, 0.6f, (float)z8 / 256.0f, 5);
+}
+static void enemyHurt(void) {
+    ehp--; eflash = 14;
+    if (ehp <= 0) {
+        estate = 1; edieTimer = 50; everKilled = 1;
+        int x8 = q8(ex), z8 = q8(ez), seed = rnd16() & 0xFF;
+        dropCoinsSeeded(x8, z8, seed);
+        if (mpOn) netSendEventAt(&mpNet, EV_ENEMY_DIED, seed, x8, z8);
+        say("it falls apart. coins!", 100);
+    }
+    else say("hit!", 40);
+}
+
+static int isClient(void) { return mpOn && mpNet.role == NET_ROLE_CLIENT; }
+static int enemyAway;                                        /* client: the host is out of the meadow, so the enemy is frozen */
+
 static void resolveAttack(void) {
     if (!inMeadow()) { attackPending = 0; return; }           /* the only enemy lives in the meadow */
     if (estate != 0) { say("nothing to fight", 50); return; }
@@ -1337,13 +1380,9 @@ static void resolveAttack(void) {
         if ((dz < 0 ? -dz : dz) > m) m = (dz < 0 ? -dz : dz);
         if (m > 0.001f) { dx /= m; dz /= m; }
         if (dx * fx + dz * fz > 0.15f) {
-            ehp--; eflash = 14;
-            if (ehp <= 0) {
-                estate = 1; edieTimer = 50; everKilled = 1;
-                dropCoins(ex, ey + 0.6f, ez, 5);
-                say("it falls apart. coins!", 100);
-            }
-            else say("hit!", 40);
+            if (!isClient()) enemyHurt();
+            else if (enemyAway) say("he sleeps: the host is away", 60);
+            else { eflash = 14; say("hit!", 40); netSendEventAt(&mpNet, EV_HIT_ENEMY, 1, q8(px), q8(pz)); }   /* the host owns him: ask */
         } else say("you swing at air", 40);
     } else say("nothing to fight", 40);
 }
@@ -1752,17 +1791,74 @@ static void drawPortal(void) {
 static void handleNetEvents(void) {
     NetEvent e;
     while (netPopEvent(&mpNet, &e)) {
-        if (e.id == 1) {                     /* a coin was taken: remove the one nearest to where it happened */
-            float ex = (float)e.x / 256.0f, ez = (float)e.z / 256.0f;
-            int best = -1; float bd = 1.3f * 1.3f;
+        float x = (float)e.x / 256.0f, z = (float)e.z / 256.0f;
+        switch (e.id) {
+        case EV_COIN: {                      /* the other player took a coin: it counts for THEM, and it is gone for us too */
+            guestCoins++;
+            if (e.value != scene) break;     /* ... in the other scene: nothing of ours to remove */
+            int best = -1; float bd = 1.0f * 1.0f;
             for (int i = 0; i < MAX_COINS; i++) {
                 if (!coins[i].on) continue;
-                float dx = coins[i].x - ex, dz = coins[i].z - ez, d2 = dx * dx + dz * dz;
+                float d2 = dist2(coins[i].x, coins[i].z, x, z);
                 if (d2 < bd) { bd = d2; best = i; }
             }
-            if (best >= 0) { coins[best].on = 0; coinCount++; }
+            if (best >= 0) coins[best].on = 0;
+            break;
+        }
+        case EV_HIT_ENEMY:                   /* (host) the guest swung and hit: he must be alive, in reach of where they stood */
+            if (!isClient() && inMeadow() && estate == 0 && dist2(x, z, ex, ez) < 2.2f * 2.2f) enemyHurt();
+            break;
+        case EV_ENEMY_DIED:                  /* (client) the host killed him: the same burst of coins, from where he fell */
+            everKilled = 1;
+            if (inMeadow()) { dropCoinsSeeded(e.x, e.z, e.value); say("it falls apart. coins!", 100); }
+            break;
+        case EV_HURT:                        /* (client) the host's enemy landed a blow on me */
+            if (inMeadow()) hurtPlayer(x, z);
+            break;
+        default: break;
         }
     }
+}
+
+/* ---- the enemy as a client sees it --------------------------------------------------------------------------------
+   The host runs him; this console only draws what arrives: position, facing, walk cycle, swing, hit points and life
+   state. His drawn position eases toward the last sample (the same smoothing as the other player), the swing frame
+   counts on between packets so the arm moves smoothly, and a respawn teleports him instead of sliding him home. */
+static Peer enemyPeer;
+static int  enemyRemoteSeq = -1;
+static void updateEnemyRemote(int nowMs) {
+    const NetPkt *pk = netEnemyState(&mpNet, (uint32_t)nowMs);
+    if (!pk) return;                                         /* nothing yet / the link is stale: he stays as he was */
+    int f = pk->flags, st = NET_E_STATE(f);
+    int fresh = (int)pk->seq != enemyRemoteSeq;
+    if (!enemyPeer.have || (st == 0 && estate != 0)) { peerReset(&enemyPeer, pk->x, pk->z); enemyPeer.have = 1; }   /* respawn: no glide */
+    if (fresh) {
+        enemyRemoteSeq = pk->seq;
+        peerSetTarget(&enemyPeer, pk->x, pk->z, pk->yaw, pk->phase, 0, nowMs);
+        eAtkT = (f & NET_E_SWING) ? pk->aux : 0;
+        if (st == 1 && estate != 1) edieTimer = 50;           /* he starts to topple */
+    } else {
+        enemyPeer.lastMs = nowMs;                            /* same sample, still current (the link check is netEnemyState's) */
+        if (eAtkT > 0 && eAtkT < THROW_FRAMES) eAtkT++;
+    }
+    peerUpdate(&enemyPeer, nowMs, 16);
+    ex = enemyPeer.x; ez = enemyPeer.z; ey = 0.0f;
+    eyaw = ((int)(enemyPeer.yaw + 0.5f)) & 32767;
+    eWalkPh = enemyPeer.phase; eMove = enemyPeer.blend;
+    estate = st; ehp = NET_E_HP(f);
+    eflash = (f & NET_E_FLASH) ? 1 : 0;
+    enemyAway = (f & NET_E_AWAY) != 0;
+    if (estate == 1 && edieTimer > 0) edieTimer--;
+}
+
+/* the host puts the enemy on the air once per frame (the session sends the latest one every state tick) */
+static void publishEnemy(void) {
+    int fl = estate & 3;
+    if (eAtkT)      fl |= NET_E_SWING;
+    if (eflash)     fl |= NET_E_FLASH;
+    fl |= (ehp & 7) << NET_E_HP_SH;
+    if (!inMeadow()) fl |= NET_E_AWAY;
+    netSetEnemy(&mpNet, q8(ex), q8(ez), eyaw, (int)(eWalkPh * 4096.0f), fl, eAtkT);
 }
 
 static void mpTick(void) {
@@ -1785,9 +1881,18 @@ static void mpTick(void) {
         if (held)               fl |= NET_F_CARRY;
         if (hp <= 0)            fl |= NET_F_DEAD;
         netSetMe(&mpNet, (int)(px * 256.0f), (int)(pz * 256.0f), yawI, (int)(walkPhase * 4096.0f), fl);
+        netSetScene(&mpNet, scene);
+        if (mpNet.role == NET_ROLE_HOST) publishEnemy();
     }
     netPump(&mpNet, now);
     PH(4);
+    {   /* say what the link is doing, so a waiting host never looks like a dead screen */
+        static int seenJoins, seenLeaves;
+        if (mpNet.joins != seenJoins)       { seenJoins = mpNet.joins;   say(mpNet.role == NET_ROLE_HOST ? "player 2 joined!" : "joined player 1!", 120); }
+        else if (mpNet.leaves != seenLeaves) { seenLeaves = mpNet.leaves; say("the other player left", 150); }
+        else if (!netJoined(&mpNet) && !msgTimer && (frame & 63) == 0)
+            say(mpNet.role == NET_ROLE_HOST ? "waiting for player 2..." : "looking for player 1...", 80);
+    }
     handleNetEvents();
     PH(5);
 }
@@ -1857,9 +1962,15 @@ static const NetLink fakeHostLink = { fcSend, fcRecv, 0 };
 
 static void mpBegin(int role, const NetLink *link) {
     if (mpOn) return;
-    guest.live = 0; guest.have = 0;
+    guest.live = 0; guest.have = 0; guestScene = SC_MEADOW;
+    enemyPeer.have = 0; enemyRemoteSeq = -1;
     netInit(&mpNet, link, role, (uint32_t)frame * 16u);
+    /* player 1 (the host) is always the original colours and player 2 (the client) always teal, on BOTH consoles */
+    skelSetPlayerPalette(role == NET_ROLE_HOST ? SKEL_PAL_ORIGINAL : SKEL_PAL_TEAL);
+    guestPalette = role == NET_ROLE_HOST ? SKEL_PAL_TEAL : SKEL_PAL_ORIGINAL;
     mpOn = 1;                                             /* the session exists; the radio may still be joining */
+    spawnSide = role == NET_ROLE_CLIENT;
+    respawn();                                            /* step to the right place for this player */
     nifiStart(role);                                       /* a stub where there is no radio (devkitPro) */
 }
 
@@ -1873,8 +1984,10 @@ static void updateGuest(int nowMs) {
     int gz8 = (int)(pz * 256.0f) + sinLerp(a) / 8;
     peerSetTarget(&guest, gx8, gz8, (a + 8192) & 32767, (frame * 40) & 4095, NET_F_GROUND, nowMs);
 #else
-    const NetPkt *pk = mpOn ? netPeerState(&mpNet, 1) : NULL;
-    if (pk) peerSetTarget(&guest, pk->x, pk->z, pk->yaw, pk->phase, pk->flags, nowMs);
+    /* the other player is the OTHER slot: the host is player 0 and the client player 1. (This once read slot 1 on both
+       consoles, so a client was looking at its own, empty slot and never drew the host at all.) */
+    const NetPkt *pk = mpOn ? netPeerState(&mpNet, 1 - mpNet.player) : NULL;
+    if (pk) { peerSetTarget(&guest, pk->x, pk->z, pk->yaw, pk->phase, pk->flags, nowMs); guestScene = pk->aux; }
 #endif
     peerUpdate(&guest, nowMs, 16);
 }
@@ -1890,7 +2003,7 @@ static void drawGuest(void) {
     glTranslatef(guest.x, gy, guest.z);
     glRotateYi((8192 - (int)(guest.yaw + 0.5f)) & 32767);
     glScalef(SKEL_SCALE, SKEL_SCALE, SKEL_SCALE);
-    skelDrawGuest(&m, 256, 256, 256, NULL, 0, 0);
+    skelDrawPlayerAs(&m, 256, 256, 256, guestPalette, NULL, 0, 0);
     glPopMatrix(1);
 }
 
@@ -1909,7 +2022,7 @@ static void drawScene(void) {
     drawPortal();
 
     profMark(PF_OTHER);
-    if (guest.live && inView(guest.x, guest.z, 0.6f)) drawGuest();   /* before the player: its hand matrix stays the last built */
+    if (guest.live && guestScene == scene && inView(guest.x, guest.z, 0.6f)) drawGuest();   /* before the player: its hand matrix stays the last built */
     drawCharacter(px, py, pz, yawI, &curMix, 256, 256, 256);
     profMark(PF_PLAYER);
 }
@@ -2047,15 +2160,15 @@ static void hudPrint(int r) {
         for (int i = 0; i < ENEMY_HP; i++)
             iprintf(i < ehp && estate == 0 ? "\x1b[31m#" : "\x1b[30m.");
         break;
-    case 1:  if (mpOn) iprintf("\x1b[1;1H\x1b[33mcoins %-3d p2 %-3d", coinCount, guestCoins);
+    case 1:  if (mpOn) iprintf("\x1b[1;1H\x1b[33mcoins %-3d %s %-3d", coinCount, mpNet.role == NET_ROLE_HOST ? "p2" : "p1", guestCoins);
              else iprintf("\x1b[1;1H\x1b[33mcoins %-5d", coinCount); break;
 #if !(defined(SCRIPT_FUZZ) || defined(SCRIPT_EFUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM) || defined(SCRIPT_DEBUG_TRANS))
     case 3:  if (mpOn) {
                  const char *st = netJoined(&mpNet) ? "link"
-                     : nifiReady() ? "wait"
+                     : nifiReady() ? (mpNet.role == NET_ROLE_HOST ? "waiting for p2.." : "waiting for p1..")
                      : !nifiActive() ? "norad"
-                     : nifiClientPhase() == 2 ? "join" : "scan";     /* client with the radio on, not associated yet */
-                 iprintf("\x1b[3;1H\x1b[36mmp %s %-5s", mpNet.role == NET_ROLE_HOST ? "H" : "C", st);
+                     : nifiClientPhase() == 2 ? "joining.." : "searching..";     /* client with the radio on, not associated yet */
+                 iprintf("\x1b[3;1H\x1b[36mmp %s %-16s", mpNet.role == NET_ROLE_HOST ? "H" : "C", st);
                  if (!nifiActive()) iprintf(" e%d", nifiFailCode());
 #ifdef NIFI_STATS
                  else { int fr, dr, ll; nifiStats(&fr, &dr, &ll); iprintf(" c%d d%d l%d t%d ", fr % 1000, dr % 1000, ll / 10, ll % 10); }
@@ -2723,7 +2836,12 @@ int main(void) {
             if (attackPending) resolveAttack();
             else if (held) releaseCrate();
         }
-        if (inMeadow()) { updateNpc(); updateVillager(); profMark(PF_UPD); updateEnemy(); profMark(PF_EN); }
+        if (inMeadow()) {
+            updateNpc(); updateVillager(); profMark(PF_UPD);
+            if (isClient()) updateEnemyRemote(frame * 16);          /* the host runs him; we draw what it sends */
+            else updateEnemy();
+            profMark(PF_EN);
+        } else enemyPeer.have = 0;                                  /* away from the meadow: he re-appears where he is, not gliding */
         mpTick();                                                  /* the radio and the session, if any */
         updateGuest(frame * 16);                                  /* the other player, if any */
         updateCoins();
