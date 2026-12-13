@@ -1170,6 +1170,9 @@ class WifiBridge {
     this.reconnectDelay = 500;
     this.txTypes = {};   /* per MP frame type: how many went out / came in (status message + debugging) */
     this.rxTypes = {};
+    this.lastRxTs = 0;  /* newest emulated-clock timestamp (us) seen on a frame from the other console / sent by this one */
+    this.lastTxTs = 0;
+    window.__wifiBridge = this;
     this.txCount = 0;   /* frames handed to the link / frames the core accepted from it (shown by the duo page) */
     this.rxCount = 0;
   }
@@ -1336,6 +1339,7 @@ class WifiBridge {
   pushToCore(type, body, tsLow = 0, tsHigh = 0, aid = 0) {
     if (!Module || !instance || !(body instanceof Uint8Array)) return;
     traceWifi("rx", type, aid, tsLow, tsHigh, body);
+    if (tsLow || tsHigh) this.lastRxTs = tsHigh * 4294967296 + tsLow;
     const ptr = allocBytes(body);
     Module._pilas_push_wifi_rx(instance, type, ptr, body.length, tsLow, tsHigh, aid);
     freePtr(ptr);
@@ -1356,6 +1360,7 @@ class WifiBridge {
       const aid = Module._pilas_wifi_tx_aid(instance) & 0xFFFF;
       const body = ptr && len > 0 ? Module.HEAPU8.slice(ptr, ptr + len) : new Uint8Array();
       traceWifi("tx", type, aid, tsLow, tsHigh, body);
+      this.lastTxTs = tsHigh * 4294967296 + tsLow;
       const packet = new Uint8Array(wifiHeaderBytes + body.length);
       const view = new DataView(packet.buffer);
       view.setUint8(0, type & 0xFF);

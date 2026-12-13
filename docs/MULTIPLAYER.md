@@ -400,3 +400,28 @@ match exactly (0 frames apart); sprint/walk blend within 2 steps; idle phase < 0
 screen. With the duo page paused at an arbitrary moment: P2's swing read `s12` on P2's console and `s11` on P1's, `s15` /
 `s14`; P2's jump read `a1.08` vs `a1.06`, and the land/air states agreed. The consoles are paused one after the other
 so +-1 frame in the read-out is the pause, not the link.
+
+## 8f. "The link drops after a minute or two" (emulator stall; not Pages, not the DS build)
+
+**Symptom:** about 70-80 s after two consoles link on the duo page, both HUDs go back to "waiting for p1/p2" and stay there.
+
+**What it is (measured, every ROM tried: round 1, round 2, the animation build; any packet rate, 8/s to 40/s):** the *joining*
+console's emulated radio stops transmitting while it still receives the host's beacons. The DS-wifi debug counters on the
+joiner show `WSTAT_DEBUG = 0x8008` (TX slot LOC3 enabled and BUSY, never completing) while the host is healthy (`d0`, its
+queue drains, its beacons carry on). The joiner's last transmit timestamp freezes at about 68.6 s of emulated time and the
+two emulated clocks were within 33 ms of each other until then, so it is not clock drift. The game layer then times the peer
+out after 1.5 s (that is the "waiting for..." text), which is correct behaviour.
+
+**Why it is not GitHub Pages:** Pages only serves the files; the two consoles and the radio link between them all run inside
+the visitor's browser (`BroadcastChannel`). It reproduces from `http://127.0.0.1` the same way.
+**Why it should not hit real DSes:** the stuck state is in the emulator's model of a multiplayer *client* transmitter (melonDS
+Wifi.cpp, TX slot never finishing); a DS has a real radio. I have not run two real DS Lites, so that stays unverified.
+
+**What changed**
+- `duo.js` notices "was linked, now this console hears the other but sends nothing for 4 s" and reboots just that console and
+  presses its join button again (about 15 s later the session is back). It is a test-page convenience.
+- **Real bug found while testing the rejoin (applies to hardware too):** the host answered the *first set bit* of the client
+  mask. After a client leaves, the library keeps its AID in the mask and a returning player gets a new AID, so the host kept
+  talking to a ghost and both sides sat in HELLO for ever. `nifi.c` now answers the AID of the client it last *heard*
+  (`onFromClient`'s `aid`), falling back to the first live bit.
+- The bridge keeps `lastRxTs`/`lastTxTs` (emulated timestamps) for diagnosis.

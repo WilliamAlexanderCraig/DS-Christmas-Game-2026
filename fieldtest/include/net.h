@@ -20,7 +20,9 @@
 #define NET_MAX_PLAYERS 2
 #define NET_PKT_BYTES   16
 #define NET_TIMEOUT_MS  1500
+#ifndef NET_STATE_MS
 #define NET_STATE_MS    50          /* 20 Hz */
+#endif
 #define NET_ANIM_LAT_FRAMES 1       /* a packet is seen about one frame after it was sent: the far animation is advanced by this much */
 #define NET_URGENT_MS   16          /* a change of animation state goes out at once, but not more often than this */
 #define NET_HELLO_MS    250

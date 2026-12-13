@@ -288,6 +288,36 @@ $("startBtn").addEventListener("click", () => {
   startSession(1, startToken);
 });
 
+/* The emulated radio of a JOINING console stalls about 70 s (emulated time) after it booted: the emulator's DS-wifi model
+   leaves the client's transmitter busy for good while it still receives the host's beacons (measured: TXBUSY stuck on the
+   joiner, the host healthy, every ROM and every packet rate, so not the game and not GitHub Pages; a real DS has a real
+   radio). To keep a long test session alive this page notices "was linked, now this console hears the other but sends
+   nothing" and reboots just that console and presses its join button again. */
+const STALL_MS = 4000, HEAL_POLL_MS = 1000;
+const stall = { a: { was: false, since: 0 }, b: { was: false, since: 0 } };
+let healCount = 0;
+function healTick() {
+  const now = performance.now();
+  for (const p of wanted) {
+    const st = stall[p], r = rates[p];
+    if (!status[p] || !status[p].running) { st.was = false; st.since = 0; continue; }
+    if (r.tx >= 2 && r.rx >= 2) { st.was = true; st.since = 0; continue; }          /* linked and well */
+    if (!st.was) continue;                                                           /* never linked since boot: the start-up retry handles that */
+    const deaf = r.tx < 0.5 && r.rx >= 2;                                            /* hears the other console, transmits nothing */
+    if (!deaf) { st.since = 0; continue; }
+    if (!st.since) st.since = now;
+    if (now - st.since < STALL_MS) continue;
+    healCount++;
+    say(`Player ${p === "a" ? 1 : 2}'s emulated radio stalled: rejoining (${healCount})`);
+    st.was = false; st.since = 0;
+    post(p, { type: "reset" });
+    prevCounters[p] = null; rates[p] = { tx: 0, rx: 0 };
+    const token = startToken;
+    setTimeout(() => { if (token === startToken) tap(p, p === "a" ? 10 : 1); }, REBOOT_MS);
+  }
+}
+setInterval(healTick, HEAL_POLL_MS);
+
 $("resetBtn").addEventListener("click", () => {
   startToken++;                                              /* a manual restart cancels any pending auto-retry */
   for (const p of wanted) post(p, { type: "reset" });
@@ -349,4 +379,4 @@ renderKeys();
 showPads();
 loadFrames();
 if (only) $("startBtn").textContent = only === "a" ? "Host (Player 1)" : "Join (Player 2)";
-window.__duo = { forceFail: new URLSearchParams(location.search).has("forcefail"), room, wanted, get table() { return table; }, rates, status, linkState };   /* read-only handles for tests */
+window.__duo = { forceFail: new URLSearchParams(location.search).has("forcefail"), room, wanted, get table() { return table; }, rates, status, linkState, get healCount() { return healCount; } };   /* read-only handles for tests */

@@ -60,6 +60,7 @@ static void pushPacket(int base, int len) {
     rxHead = next;
 }
 
+static volatile int nifiLastAid;         /* AID of the client we last HEARD from: the one to answer */
 static volatile int cbCalls, cbType;     /* every handler call, before any filtering (diagnostics) */
 
 static void onFromHost(Wifi_MPPacketType type, int base, int len) {
@@ -71,7 +72,7 @@ static void onFromHost(Wifi_MPPacketType type, int base, int len) {
    (type, address, length, aid): every client frame was then read from "address" 1 and the host's ARM9 died with a
    data abort the moment the first client packet arrived. */
 static void onFromClient(Wifi_MPPacketType type, int aid, int base, int len) {
-    (void)aid;
+    if (aid > 0 && aid < 16) nifiLastAid = aid;
     cbCalls++; cbType = (int)type;
     if (type == WIFI_MPTYPE_DATA || type == WIFI_MPTYPE_REPLY) pushPacket(base, len);
 }
@@ -90,6 +91,7 @@ int nifiStart(int role) {
     nifiOn = 1;
     rxHead = rxTail = 0;
     cbCalls = 0;
+    nifiLastAid = 0;
     rxDropped = 0; rxFrames = 0; rxLastLen = 0;
 
     if (role == NET_ROLE_HOST) {
@@ -201,10 +203,9 @@ int nifiReady(void) { return nifiOn && nifiUp; }
 const char *nifiStatLine(void) {
     static char line[40];
     if (!nifiOn) return "";
-    snprintf(line, sizeof line, "u%u t%u r%u m%x R%d",
-             (unsigned)Wifi_GetStats(WSTAT_ARM7_UPDATES), (unsigned)Wifi_GetStats(WSTAT_TXPACKETS),
-             (unsigned)Wifi_GetStats(WSTAT_RXPACKETS), (unsigned)Wifi_MultiplayerGetClientMask(),
-             nifiRestarts);
+    snprintf(line, sizeof line, "q%u t%u m%x d%x",
+             (unsigned)Wifi_GetStats(WSTAT_TXQUEUEDPACKETS),
+             (unsigned)Wifi_GetStats(WSTAT_TXPACKETS), (unsigned)Wifi_MultiplayerGetClientMask(), (unsigned)Wifi_GetStats(WSTAT_DEBUG));
     return line;
 }
 void nifiStats(int *frames, int *dropped, int *lastLen) {
@@ -234,8 +235,14 @@ static int nifiSend(const void *buf, int len, void *ctx) {
            next call into the library then spins forever: the console freezes the first frame it hosts. */
         unsigned mask = (unsigned)Wifi_MultiplayerGetClientMask() & 0xFFFEu;
         if (!mask) return -1;                                         /* nobody joined yet */
-        int aid = 1;
-        while (aid < 16 && !(mask & (1u << aid))) aid++;               /* the first live client */
+        /* Answer the client we actually hear. The mask also keeps a client that left (its console stalled, was switched off
+           or went out of range) until the library times it out, and a player who comes back gets a NEW aid: answering the
+           first set bit would then talk to a ghost and the two consoles would sit in HELLO for ever. */
+        int aid = nifiLastAid;
+        if (aid < 1 || aid >= 16 || !(mask & (1u << aid))) {
+            aid = 1;
+            while (aid < 16 && !(mask & (1u << aid))) aid++;           /* nobody heard yet: the first live client */
+        }
         if (aid >= 16) return -1;
         return Wifi_MultiplayerHostToClientDataTxFrame(aid, buf, (size_t)len) < 0 ? -1 : len;
     }
