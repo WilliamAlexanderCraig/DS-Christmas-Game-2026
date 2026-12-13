@@ -2204,6 +2204,33 @@ async function autoloadSystemManifestFromQuery() {
   }
 }
 
+/* A link can configure the Wi-Fi bridge: ?wifi=local|websocket|browser|off&relay=wss://host/path
+   One URL is then enough to put a player into two-console mode - useful when handing a link to a friend. */
+function applyWifiQuery() {
+  const params = new URLSearchParams(location.search);
+  const mode = params.get("wifi");
+  if (!mode) return false;
+  if (!["local", "websocket", "browser", "off"].includes(mode)) return false;
+  wifiModeSelect.value = mode;
+  storageSet(wifiModeStorageKey, mode);
+  const relay = params.get("relay");
+  if (relay) {
+    wifiBridgeUrlInput.value = relay;
+    storageSet(wifiBridgeUrlStorageKey, relay);
+  }
+  wifiBridge.updateUi();
+  return mode !== "off";
+}
+
+async function connectWifiFromQuery() {
+  const mode = new URLSearchParams(location.search).get("wifi");
+  if (!mode || mode === "off") return;
+  /* the bridge needs a live instance; called right after the ROM has been loaded */
+  if (mode === "local") wifiBridge.connectLocal();
+  else if (mode === "browser") wifiBridge.connectBrowser(false);
+  else if (mode === "websocket") wifiBridge.connect(wifiBridgeUrlInput.value.trim());
+}
+
 async function bootCore() {
   try {
     const coreUrl = new URL("../pilas-melonds-core.js", import.meta.url).href;
@@ -2215,6 +2242,7 @@ async function bootCore() {
     });
 
     await initStorage();
+    applyWifiQuery();
     instance = Module._pilas_create(48000);
     await configurePersistedSystemFiles();
     await autoloadSystemManifestFromQuery();
@@ -2230,6 +2258,7 @@ async function bootCore() {
     wifiBridge.autoStart();
     startLoop();
     await autoloadRomFromQuery();
+    await connectWifiFromQuery();
   } catch (error) {
     coreValue.textContent = "missing";
     setStatus("WASM core not found");
