@@ -35,7 +35,7 @@ static volatile int gotPacket;
 static volatile MPkt rxPkt;
 
 #if ROLE_HOST
-static void onFromClient(Wifi_MPPacketType type, int base, int len, int aid) {
+static void onFromClient(Wifi_MPPacketType type, int aid, int base, int len) {
     (void)aid;
     if (type != WIFI_MPTYPE_REPLY) return;
     if (len > PKT_BYTES) len = PKT_BYTES;
@@ -97,10 +97,11 @@ int main(void) {
     modeOk = waitModeReady(180);
     Wifi_MultiplayerFromHostSetPacketHandler(onFromHost);
     iprintf("client mode %s\n", modeOk ? "ready" : "TIMEOUT");
+    Wifi_ScanMode();                                   /* the client must scan from the start */
 #endif
 
     u32 counter = 0;
-    int frame = 0, scanning = 0, joined = 0;
+    int frame = 0, scanning = 0, joined = 0, connecting = 0;
     int blink = 0;
 
     for (;;) {
@@ -109,23 +110,29 @@ int main(void) {
         blink ^= 1;
 
 #if !ROLE_HOST
-        /* find the host: scan, then connect to the AP that carries our game id */
+        /* find the host: scan, then connect to the AP that carries our game id.
+           Wifi_ConnectOpenAP() restarts the scan and reports ASSOCSTATUS_SEARCHING until the beacon is heard
+           again, so "connecting" is tracked here instead of being guessed from the status value. */
         if (!joined) {
             assoc = Wifi_AssocStatus();
             if (assoc == ASSOCSTATUS_ASSOCIATED) {
                 joined = 1;
-            } else if (assoc == 0 || assoc == ASSOCSTATUS_DISCONNECTED || assoc == ASSOCSTATUS_CANNOTCONNECT) {
-                if (!scanning) { Wifi_ScanMode(); scanning = 1; }
+            } else if (!connecting) {
                 int n = Wifi_GetNumAP();
                 for (int i = 0; i < n; i++) {
                     Wifi_AccessPoint ap;
                     Wifi_GetAPData(i, &ap);
                     if (ap.nintendo.game_id == GAME_ID && ap.nintendo.allows_connections) {
                         Wifi_ConnectOpenAP(&ap);
+                        connecting = 1;
                         scanning = 0;
                         break;
                     }
                 }
+            } else if (assoc == ASSOCSTATUS_CANNOTCONNECT) {
+                connecting = 0;                       /* give up on this attempt and scan again */
+                Wifi_ScanMode();
+                scanning = 1;
             }
             assoc = Wifi_AssocStatus();
         }
@@ -156,7 +163,16 @@ int main(void) {
             iprintf("\x1b[5;1Hclients %d %-10s", Wifi_MultiplayerGetNumClients(), joined ? "LINKED" : "waiting");
 #else
             iprintf("\x1b[5;1Hassoc %d %-14s", assoc, assocString(assoc));
-            iprintf("\x1b[10;1H%-22s", joined ? "LINKED" : (scanning ? "waiting (scanning)" : "waiting"));
+            {   int na = Wifi_GetNumAP();
+                iprintf("\x1b[12;1Haps %d ", na);
+                if (na > 0) {
+                    Wifi_AccessPoint a0; Wifi_GetAPData(0, &a0);
+                    iprintf("ch%d g%08lx c%d   ", a0.channel, (unsigned long)a0.nintendo.game_id, a0.nintendo.allows_connections);
+                    iprintf("\x1b[13;1Hssid %.*s len %d  ", a0.ssid_len > 8 ? 8 : a0.ssid_len, a0.ssid, a0.ssid_len);
+                    iprintf("\x1b[14;1Hbssid %02x%02x%02x%02x%02x%02x", a0.bssid[0], a0.bssid[1], a0.bssid[2], a0.bssid[3], a0.bssid[4], a0.bssid[5]);
+                }
+            }
+            iprintf("\x1b[10;1H%-22s", joined ? "LINKED" : (connecting ? "connecting" : "scanning"));
 #endif
             iprintf("\x1b[6;1Htx %-8lu rx %-8lu", (unsigned long)txCount, (unsigned long)rxCount);
             iprintf("\x1b[7;1Hpeer seq %-10lu", gotPacket ? (unsigned long)rxPkt.counter : 0UL);

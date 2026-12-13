@@ -102,6 +102,18 @@ const dldiSdAutoStorageKey = "pilas.dldiSdAuto";
 const wifiModeStorageKey = "pilas.wifiMode";
 const wifiBridgeUrlStorageKey = "pilas.wifiBridgeUrl";
 const wifiBrowserMigrationKey = "pilas.wifiBrowserDefault.v1";
+/* ---- duo embed: two consoles in one page (docs/duo/) -------------------------------------------
+   ?embed=1  strip the chrome, take input from the parent page, report status to it
+   ?slot=a   which console this is (only used to label messages)
+   ?room=xyz isolates the Wi-Fi bridge: the BroadcastChannel name and the relay room
+   ?pad=N    gamepad index this console listens to (embed ignores gamepads without it) */
+const duoQuery = new URLSearchParams(location.search);
+const duoEmbed = duoQuery.get("embed") === "1";
+const duoSlot = (duoQuery.get("slot") || "").replace(/[^a-z0-9_-]/gi, "").slice(0, 12);
+const duoRoom = (duoQuery.get("room") || "").replace(/[^a-z0-9_-]/gi, "").slice(0, 48);
+const duoPad = duoQuery.has("pad") ? Number.parseInt(duoQuery.get("pad"), 10) : -1;
+if (duoEmbed) document.body.classList.add("embed");
+
 const ndsFrameRate = 59.8261;
 const frameIntervalMs = 1000 / ndsFrameRate;
 const maxFramesPerTick = 3;
@@ -192,6 +204,17 @@ const manifestPathAliases = {
   dsiSd: [["dsi", "sd"], ["dsi", "sdcard"], ["dsi", "sdImage"], ["system", "dsi", "sd"], ["files", "dsi", "sd"]],
   dldiSd: [["dldi", "sd"], ["dldi", "sdcard"], ["dldi", "sdImage"], ["homebrew", "sd"], ["homebrew", "dldiSd"], ["system", "dldi", "sd"], ["files", "dldiSd"]],
 };
+
+/* ?wifitrace=1 records the first 400 Wi-Fi frames each way in window.__wifiTrace (type, aid, timestamp, length, 802.11
+   frame-control word) so a link that never associates can be debugged from the outside. Off by default. */
+const wifiTraceOn = new URLSearchParams(location.search).get("wifitrace") === "1";
+const wifiTrace = [];
+if (wifiTraceOn) window.__wifiTrace = wifiTrace;
+function traceWifi(dir, type, aid, tsLow, tsHigh, body) {
+  if (!wifiTraceOn || wifiTrace.length >= 400) return;
+  const fc = body.length >= 14 ? (body[12] | (body[13] << 8)) : -1;
+  wifiTrace.push(`${dir} t${type} aid${aid} ts${tsHigh}:${tsLow} len${body.length} fc${fc < 0 ? "-" : fc.toString(16)}`);
+}
 
 const wifiPacketLabels = new Map([
   [1, "mp"],
@@ -595,6 +618,7 @@ class AudioEngine {
 }
 
 const audio = new AudioEngine();
+if (duoEmbed) audio.preferred = false;   /* the parent page switches sound on for one console */
 
 class BrowserMediaBridge {
   constructor() {
@@ -1141,6 +1165,13 @@ class WifiBridge {
       this.pushToCore(type, body, tsLow, tsHigh, aid);
     });
     this.peerId = crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
+    this.wantUrl = "";          /* the relay we should be connected to (cleared by an explicit disconnect) */
+    this.reconnectTimer = null;
+    this.reconnectDelay = 500;
+    this.txTypes = {};   /* per MP frame type: how many went out / came in (status message + debugging) */
+    this.rxTypes = {};
+    this.txCount = 0;   /* frames handed to the link / frames the core accepted from it (shown by the duo page) */
+    this.rxCount = 0;
   }
 
   get connected() {
@@ -1183,6 +1214,8 @@ class WifiBridge {
   }
 
   disconnect() {
+    this.wantUrl = "";                       /* an explicit disconnect means: do not come back */
+    clearTimeout(this.reconnectTimer);
     if (this.socket && this.socket.readyState !== WebSocket.CLOSED) this.socket.close();
     this.socket = null;
     this.channel?.close();
@@ -1210,7 +1243,7 @@ class WifiBridge {
 
   connectLocal() {
     this.disconnect();
-    this.channel = new BroadcastChannel("pilas-melonds-wifi");
+    this.channel = new BroadcastChannel(duoRoom ? `pilas-melonds-wifi:${duoRoom}` : "pilas-melonds-wifi");
     this.channel.addEventListener("message", (event) => {
       if (!event.data || event.data.peerId === this.peerId) return;
       this.receive(event.data.packet);
@@ -1227,7 +1260,19 @@ class WifiBridge {
     }
 
     this.disconnect();
-    storageSet(wifiBridgeUrlStorageKey, url);
+    if (duoRoom) {
+      /* the relay keeps one room per ?room=, so players in different rooms never see each other */
+      try {
+        const parsed = new URL(url);
+        if (!parsed.searchParams.has("room")) parsed.searchParams.set("room", duoRoom);
+        url = parsed.toString();
+      } catch {
+        setStatus("Wi-Fi relay URL is not valid");
+        return;
+      }
+    }
+    if (!duoEmbed) storageSet(wifiBridgeUrlStorageKey, url);
+    this.wantUrl = url;
     const socket = new WebSocket(url);
     socket.binaryType = "arraybuffer";
     this.socket = socket;
@@ -1235,6 +1280,7 @@ class WifiBridge {
 
     socket.addEventListener("open", () => {
       if (this.socket !== socket) return;
+      this.reconnectDelay = 500;             /* a good connection resets the back-off */
       if (Module && instance) Module._pilas_set_wifi_bridge_enabled(instance, 1);
       this.updateUi("bridge");
       setStatus("Wi-Fi bridge connected");
@@ -1245,6 +1291,7 @@ class WifiBridge {
       this.socket = null;
       if (Module && instance) Module._pilas_set_wifi_bridge_enabled(instance, 0);
       this.updateUi("off");
+      this.scheduleReconnect();
     });
 
     socket.addEventListener("error", () => {
@@ -1258,6 +1305,19 @@ class WifiBridge {
       const buffer = event.data instanceof Blob ? await event.data.arrayBuffer() : event.data;
       this.receive(buffer);
     });
+  }
+
+  /* The relay can restart or a network blip can drop the socket. Without this the console silently stays offline until
+     the user notices and presses Connect again; back off 0.5 s, 1 s, 2 s ... 8 s so a dead relay is not hammered. */
+  scheduleReconnect() {
+    if (!this.wantUrl) return;
+    clearTimeout(this.reconnectTimer);
+    const delay = this.reconnectDelay;
+    this.reconnectDelay = Math.min(delay * 2, 8000);
+    this.updateUi(`retry in ${(delay / 1000).toFixed(1)}s`);
+    this.reconnectTimer = setTimeout(() => {
+      if (this.wantUrl && !this.socket) this.connect(this.wantUrl);
+    }, delay);
   }
 
   receive(buffer) {
@@ -1275,16 +1335,19 @@ class WifiBridge {
 
   pushToCore(type, body, tsLow = 0, tsHigh = 0, aid = 0) {
     if (!Module || !instance || !(body instanceof Uint8Array)) return;
+    traceWifi("rx", type, aid, tsLow, tsHigh, body);
     const ptr = allocBytes(body);
     Module._pilas_push_wifi_rx(instance, type, ptr, body.length, tsLow, tsHigh, aid);
     freePtr(ptr);
+    this.rxCount++;
+    this.rxTypes[type] = (this.rxTypes[type] || 0) + 1;
   }
 
   pump() {
     if (!Module || !instance || !this.connected) return;
 
     let sent = 0;
-    while (Module._pilas_wifi_tx_pending(instance) > 0 && sent < 8) {
+    while (Module._pilas_wifi_tx_pending(instance) > 0 && sent < 32) {   /* a host retrying a CMD emits bursts of ~4 frames per ms of emulated time */
       const type = Module._pilas_wifi_tx_type(instance);
       const len = Module._pilas_wifi_tx_len(instance);
       const ptr = Module._pilas_wifi_tx_ptr(instance);
@@ -1292,6 +1355,7 @@ class WifiBridge {
       const tsHigh = Module._pilas_wifi_tx_timestamp_high(instance) >>> 0;
       const aid = Module._pilas_wifi_tx_aid(instance) & 0xFFFF;
       const body = ptr && len > 0 ? Module.HEAPU8.slice(ptr, ptr + len) : new Uint8Array();
+      traceWifi("tx", type, aid, tsLow, tsHigh, body);
       const packet = new Uint8Array(wifiHeaderBytes + body.length);
       const view = new DataView(packet.buffer);
       view.setUint8(0, type & 0xFF);
@@ -1313,6 +1377,7 @@ class WifiBridge {
         label = wifiPacketLabels.get(type) || "bridge";
       }
       Module._pilas_wifi_tx_drop(instance);
+      if (label) { this.txCount++; this.txTypes[type] = (this.txTypes[type] || 0) + 1; }
       sent++;
       if (label) this.updateUi(label);
     }
@@ -1763,6 +1828,9 @@ function formatBytes(bytes) {
 }
 
 function syncfs(populate) {
+  /* An embedded console keeps everything in memory: two consoles on one page share an origin, so they would
+     share (and overwrite) one IndexedDB copy of the saves and firmware. */
+  if (duoEmbed) return Promise.resolve();
   return new Promise((resolve, reject) => {
     Module.FS.syncfs(populate, (err) => {
       if (err) reject(err);
@@ -1773,7 +1841,7 @@ function syncfs(populate) {
 
 async function initStorage() {
   mkdir(mountRoot);
-  Module.FS.mount(Module.IDBFS, {}, mountRoot);
+  if (!duoEmbed) Module.FS.mount(Module.IDBFS, {}, mountRoot);
   await syncfs(true);
   mkdir(saveRoot);
   mkdir(stateRoot);
@@ -1804,6 +1872,39 @@ async function configurePersistedSystemFiles() {
   applyConsoleMode(false);
   applyBootOptions(false);
   updateStorageInfo();
+}
+
+/* The core's generated firmware gives EVERY console the same Wi-Fi MAC (00:09:BF:11:22:33). Two consoles with one
+   address cannot associate: the client's frames to the host's BSSID are frames to itself. So each embedded console
+   bumps the last MAC byte by its slot number (a=+0, b=+1) and fixes the firmware's wifi-config checksum. The
+   checksum is verified BEFORE editing, so an unexpected firmware layout is left alone rather than corrupted. */
+function duoCrc16(bytes, start, length) {
+  let crc = 0;
+  for (let i = 0; i < length; i++) {
+    crc ^= bytes[start + i];
+    for (let k = 0; k < 8; k++) crc = (crc & 1) ? ((crc >>> 1) ^ 0xA001) : (crc >>> 1);
+  }
+  return crc & 0xFFFF;
+}
+
+function duoAssignMac() {
+  const ptr = Module._pilas_get_firmware_ptr(instance);
+  const len = Module._pilas_get_firmware_length(instance);
+  if (!ptr || len < 0x200) { console.warn("duo: no firmware to give a MAC address"); return false; }
+  const fw = Uint8Array.from(Module.HEAPU8.subarray(ptr, ptr + len));
+  const cfgLen = fw[0x2C] | (fw[0x2D] << 8);
+  const stored = fw[0x2A] | (fw[0x2B] << 8);
+  if (cfgLen < 0x10 || 0x2C + cfgLen > fw.length || duoCrc16(fw, 0x2C, cfgLen) !== stored) {
+    console.warn("duo: firmware wifi checksum does not match; MAC left unchanged");
+    return false;
+  }
+  const index = duoSlot ? Math.max(0, duoSlot.toLowerCase().charCodeAt(0) - 97) & 0xFF : 0;
+  fw[0x36 + 5] = (fw[0x36 + 5] + index) & 0xFF;
+  const crc = duoCrc16(fw, 0x2C, cfgLen);
+  fw[0x2A] = crc & 0xFF;
+  fw[0x2B] = crc >>> 8;
+  console.log(`duo: console ${duoSlot || "?"} MAC ${[...fw.slice(0x36, 0x3C)].map((b) => b.toString(16).padStart(2, "0")).join(":")}`);
+  return setFirmware(fw);
 }
 
 function setBioses(bios9, bios7) {
@@ -2478,7 +2579,13 @@ async function loadRomBytes(romBytes, romName = "game.nds") {
   const romPtr = allocBytes(romBytes);
   const savePtr = allocBytes(saveBytes);
   const namePtr = allocString(romName);
-  const ok = Module._pilas_load_rom(instance, romPtr, romBytes.length, savePtr, saveBytes.length, namePtr);
+  let ok = Module._pilas_load_rom(instance, romPtr, romBytes.length, savePtr, saveBytes.length, namePtr);
+  /* The core only builds its firmware when a ROM is loaded, and only reads the Wi-Fi MAC from a firmware image at
+     the NEXT load (a reset keeps the old one). So an embedded console loads once, gives itself its own MAC, then
+     loads again; that costs well under a second and happens before the first frame is shown. */
+  if (ok && duoEmbed && duoAssignMac()) {
+    ok = Module._pilas_load_rom(instance, romPtr, romBytes.length, savePtr, saveBytes.length, namePtr);
+  }
   freePtr(romPtr);
   freePtr(savePtr);
   freePtr(namePtr);
@@ -2615,7 +2722,7 @@ function setMaskBit(source, bit, pressed) {
 
 function pollGamepad() {
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
-  const pad = [...pads].find(Boolean);
+  const pad = duoEmbed ? (duoPad >= 0 ? pads[duoPad] : null) : [...pads].find(Boolean);
   if (!pad) {
     padMask = 0xFFF;
     applyInputMask();
@@ -3109,7 +3216,19 @@ window.addEventListener("resize", updateDeviceClass);
 
 document.addEventListener("fullscreenchange", syncFullscreenClass);
 
+/* In embed mode the parent page owns the key bindings (one table per console) and decides which console a key
+   drives, so a focused iframe must not interpret keys itself: it hands the raw code up and the parent answers
+   with a {type:"bit"} message. Without this a key pressed while this frame has focus would be lost to the parent. */
+function duoRelayKey(event, pressed) {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (isEditableTarget(event.target)) return;
+  event.preventDefault();
+  if (event.repeat) return;
+  parent.postMessage({ duo: 1, type: "key", slot: duoSlot, code: event.code, pressed }, location.origin);
+}
+
 window.addEventListener("keydown", (event) => {
+  if (duoEmbed) { duoRelayKey(event, true); return; }
   if (event.code === "Escape" && !stateModal.hidden) {
     hideStateModal();
     return;
@@ -3132,6 +3251,7 @@ window.addEventListener("keydown", (event) => {
 });
 
 window.addEventListener("keyup", (event) => {
+  if (duoEmbed) { duoRelayKey(event, false); return; }
   if (isEditableTarget(event.target)) return;
 
   const bit = keyMap.get(event.code);
@@ -3139,6 +3259,48 @@ window.addEventListener("keyup", (event) => {
   event.preventDefault();
   setMaskBit("keyboard", bit, false);
 });
+
+/* Parent -> console:  {duo:1, type:"bit", bit:0..11, pressed}   one DS button
+                       {duo:1, type:"release"}                    let go of every button (focus lost)
+                       {duo:1, type:"audio", on}                  sound on/off
+                       {duo:1, type:"pause", on} / {type:"reset"}
+   Console -> parent:  {duo:1, type:"status", slot, fps, speed, wifi, status, running}  twice a second
+                       {duo:1, type:"key", slot, code, pressed}   a key pressed while this frame had focus */
+if (duoEmbed) {
+  window.addEventListener("message", (event) => {
+    if (event.source !== parent || event.origin !== location.origin) return;
+    const m = event.data;
+    if (!m || m.duo !== 1) return;
+    if (m.type === "bit") {
+      const bit = m.bit;
+      if (Number.isInteger(bit) && bit >= 0 && bit <= 11) setMaskBit("keyboard", bit, !!m.pressed);
+    } else if (m.type === "release") {
+      keyboardMask = 0xFFF;
+      applyInputMask();
+    } else if (m.type === "audio") {
+      if (m.on) audio.start(); else audio.stop();
+    } else if (m.type === "pause") {
+      if (!!m.on !== paused) pauseBtn.click();
+    } else if (m.type === "reset") {
+      resetBtn.click();
+    }
+  });
+
+  setInterval(() => {
+    parent.postMessage({
+      duo: 1, type: "status", slot: duoSlot,
+      fps: Number(fpsValue.textContent) || 0,
+      speed: speedValue.textContent,
+      wifi: wifiValue.textContent,
+      status: statusText.textContent,
+      running: romLoaded && !paused,
+      tx: wifiBridge.txCount,
+      rx: wifiBridge.rxCount,
+      txTypes: wifiBridge.txTypes,
+      rxTypes: wifiBridge.rxTypes,
+    }, location.origin);
+  }, 500);
+}
 
 function handleCanvasPointerDown(event) {
   canvas.setPointerCapture(event.pointerId);

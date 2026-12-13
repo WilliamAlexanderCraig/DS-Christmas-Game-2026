@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Two DS side by side</title>
+  <link rel="stylesheet" href="./duo.css?v=1">
+</head>
+<body>
+  <header class="bar">
+    <div class="brand">
+      <span class="mark">2P</span>
+      <div>
+        <h1>Two DS, side by side</h1>
+        <p id="banner">Two emulated consoles in this page, linked over simulated DS wireless.</p>
+      </div>
+    </div>
+
+    <div class="tools">
+      <button id="startBtn" type="button" class="primary" title="Player 1 presses Host, then Player 2 presses Join">Start 2-player</button>
+      <button id="resetBtn" type="button" title="Reboot both consoles (back to the game's menu)">Restart both</button>
+      <button id="pauseBtn" type="button">Pause</button>
+      <label class="field">Sound
+        <select id="audioSel">
+          <option value="none">off</option>
+          <option value="a">Player 1</option>
+          <option value="b">Player 2</option>
+        </select>
+      </label>
+      <label class="field">Link
+        <select id="linkSel">
+          <option value="local">this page</option>
+          <option value="relay">relay (wss)</option>
+        </select>
+      </label>
+      <input id="relayUrl" type="text" spellcheck="false" placeholder="wss://relay.example/pilas-wifi" hidden>
+    </div>
+  </header>
+
+  <main class="consoles" id="consoles">
+    <section class="console" id="pane-a" data-player="a">
+      <div class="console-head">
+        <h2><span class="dot"></span>Player 1 <small>(host)</small></h2>
+        <span class="pill" id="pill-a">starting</span>
+        <span class="meter" id="meter-a"></span>
+      </div>
+      <div class="screen"><iframe id="frame-a" title="Player 1 Nintendo DS" allow="autoplay; gamepad" loading="eager"></iframe></div>
+      <details class="keys" open>
+        <summary>Keys <span class="hint" id="pad-a"></span></summary>
+        <div class="keygrid" id="keys-a"></div>
+      </details>
+    </section>
+
+    <section class="console" id="pane-b" data-player="b">
+      <div class="console-head">
+        <h2><span class="dot"></span>Player 2 <small>(joins)</small></h2>
+        <span class="pill" id="pill-b">starting</span>
+        <span class="meter" id="meter-b"></span>
+      </div>
+      <div class="screen"><iframe id="frame-b" title="Player 2 Nintendo DS" allow="autoplay; gamepad" loading="eager"></iframe></div>
+      <details class="keys" open>
+        <summary>Keys <span class="hint" id="pad-b"></span></summary>
+        <div class="keygrid" id="keys-b"></div>
+      </details>
+    </section>
+  </main>
+
+  <section class="keybar">
+    <label class="field">Layout
+      <select id="presetSel"></select>
+    </label>
+    <button id="swapBtn" type="button" title="Give each player the other's keys">Swap keys</button>
+    <button id="resetKeysBtn" type="button">Reset keys</button>
+    <span id="keyMsg" class="msg" role="status"></span>
+  </section>
+
+  <footer class="help">
+    <p><b>How to link them:</b> press <b>Start 2-player</b> (Player 1 hosts, Player 2 joins), or on the game menu press
+    <b>X</b> on one console to host and <b>B</b> on the other to join. Click a key to rebind it; <kbd>Esc</kbd> cancels,
+    <kbd>Del</kbd> unbinds. Gamepad 1 drives Player 1, gamepad 2 drives Player 2.</p>
+    <p class="small">Page options: <code>?rom=fieldtest.nds</code> · <code>?only=a</code> or <code>?only=b</code> shows one console
+    (for two people on two computers, with <code>?link=relay&amp;relay=wss://…&amp;room=NAME</code> on both) ·
+    <code>?room=NAME</code> names the link so the two consoles only hear each other.</p>
+  </footer>
+
+  <script type="module" src="./duo.js?v=1"></script>
+</body>
+</html>

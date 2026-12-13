@@ -805,3 +805,20 @@ p {
     grid-template-rows: repeat(3, clamp(34px, 6vw, 46px));
   }
 }
+
+/* ---- embed mode (?embed=1): the console is one framed canvas inside docs/duo/ -------------------- */
+body.embed { overflow: hidden; background: #000; }
+body.embed .topbar,
+body.embed .side-panel,
+body.embed .fullscreen-exit,
+body.embed .touch-controls,
+body.embed #hermesControlsBtn,
+body.embed #hermesFps { display: none !important; }
+body.embed .app-shell { min-height: 0 !important; display: block !important; }
+body.embed .workspace { display: block !important; }
+body.embed .stage { min-height: 0 !important; padding: 0 !important; display: block !important; background: #000 !important; }
+body.embed #screenCanvas {
+  display: block !important;
+  width: 100vw !important; max-width: none !important; height: auto !important;
+  aspect-ratio: 2 / 3 !important; border: 0 !important; border-radius: 0 !important;
+}

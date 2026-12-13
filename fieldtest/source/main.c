@@ -1768,10 +1768,28 @@ static void handleNetEvents(void) {
 static void mpTick(void) {
     if (!mpOn) return;
     uint32_t now = (uint32_t)frame * 16u;
+#ifdef NIFI_TRACE
+#define PH(n) iprintf("\x1b[23;1H\x1b[37mph%d f%d   ", n, frame)
+    PH(1);
+#else
+#define PH(n) ((void)0)
+#endif
     nifiPoll();
+    PH(2);
     netPoll(&mpNet, now);
+    PH(3);
+    {   /* publish the local player: this is exactly what the other console draws (and what the host tests coins with) */
+        int fl = 0;
+        if (grounded)           fl |= NET_F_GROUND;
+        if (sprintBlend > 2048) fl |= NET_F_SPRINT;
+        if (held)               fl |= NET_F_CARRY;
+        if (hp <= 0)            fl |= NET_F_DEAD;
+        netSetMe(&mpNet, (int)(px * 256.0f), (int)(pz * 256.0f), yawI, (int)(walkPhase * 4096.0f), fl);
+    }
     netPump(&mpNet, now);
+    PH(4);
     handleNetEvents();
+    PH(5);
 }
 
 #ifdef SCRIPT_MPLOOP
@@ -2001,6 +2019,9 @@ static u32 hudKey(int r) {
 #if !(defined(SCRIPT_FUZZ) || defined(SCRIPT_EFUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM) || defined(SCRIPT_DEBUG_TRANS))
     case 3:  return mpOn ? (0x80000000u | (u32)mpNet.role | ((u32)netJoined(&mpNet) << 1) | ((u32)nifiReady() << 2) | ((u32)(frame >> 4) << 3)) : 0;
 #endif
+#ifdef NIFI_STATS
+    case 2:  return mpOn ? (0x80000000u | (u32)(frame >> 4)) : 0;
+#endif
     case 4: case 5: return texBytes * 7u + (u32)scene * 131u + loadTicks;
     case 14: return (sprintBlend > 2048 || sprintLatch) ? 1u : 0u;
     case 17: promptNow = promptText(); return ((u32)(uintptr_t)promptNow) * 31u + (talkTimer ? 1u : 0u) + msgSerial * 7919u;
@@ -2030,11 +2051,21 @@ static void hudPrint(int r) {
              else iprintf("\x1b[1;1H\x1b[33mcoins %-5d", coinCount); break;
 #if !(defined(SCRIPT_FUZZ) || defined(SCRIPT_EFUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM) || defined(SCRIPT_DEBUG_TRANS))
     case 3:  if (mpOn) {
-                 iprintf("\x1b[3;1H\x1b[36mmp %s %s", mpNet.role == NET_ROLE_HOST ? "H" : "C",
-                     netJoined(&mpNet) ? "link" : (nifiReady() ? "wait" : "norad"));
+                 const char *st = netJoined(&mpNet) ? "link"
+                     : nifiReady() ? "wait"
+                     : !nifiActive() ? "norad"
+                     : nifiClientPhase() == 2 ? "join" : "scan";     /* client with the radio on, not associated yet */
+                 iprintf("\x1b[3;1H\x1b[36mmp %s %-5s", mpNet.role == NET_ROLE_HOST ? "H" : "C", st);
+                 if (!nifiActive()) iprintf(" e%d", nifiFailCode());
+#ifdef NIFI_STATS
+                 else { int fr, dr, ll; nifiStats(&fr, &dr, &ll); iprintf(" c%d d%d l%d t%d ", fr % 1000, dr % 1000, ll / 10, ll % 10); }
+#endif
                  if (guest.live) iprintf(" g%d,%d ", (int)(guest.x * 10), (int)(guest.z * 10));
              }
              break;
+#endif
+#ifdef NIFI_STATS
+    case 2:  if (mpOn) iprintf("\x1b[2;1H\x1b[33m%-31s", nifiStatLine()); break;
 #endif
     case 13: iprintf("\x1b[13;1H\x1b[37mu%d.%d c%d.%d w%d.%d o%d.%d ", T10(profShow[PF_UPD]), T10(profShow[PF_CAM]), T10(profShow[PF_WORLD]), T10(profShow[PF_OTHER])); break;
     case 4:  iprintf("\x1b[4;19H\x1b[37mtex %3dK  ", (int)(texBytes >> 10)); break;

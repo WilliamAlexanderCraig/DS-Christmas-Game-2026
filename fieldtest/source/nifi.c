@@ -10,37 +10,69 @@
 #ifdef __BLOCKSDS__
 
 #include <nds.h>
+#include <stdio.h>
 #include <dswifi9.h>
+
+#ifdef NIFI_TRACE
+#define TRACE(x) do { iprintf("\x1b[22;1H\x1b[37mnifi: %s   ", x); } while (0)
+#define TRACEN(x, n) do { iprintf("\x1b[21;1H\x1b[37mnifi: %s %d   ", x, (int)(n)); } while (0)
+#else
+#define TRACE(x) do { } while (0)
+#define TRACEN(x, n) do { } while (0)
+#endif
 
 #define NIFI_GAME_ID  0x47494654u        /* 'GIFT' */
 #define NIFI_CHANNEL  6
 #define NIFI_RING     4
+#ifndef NIFI_SLOT_BYTES
+#define NIFI_SLOT_BYTES NET_PKT_BYTES   /* size announced for the CMD/REPLY slots */
+#endif
 
 static volatile u8  rxq[NIFI_RING][NET_PKT_BYTES];
 static volatile int rxLen[NIFI_RING];
 static volatile int rxHead, rxTail;      /* head = written by the IRQ, tail = read by the main loop */
-static volatile int rxDropped;
+static volatile int rxDropped;           /* frames that did not fit the ring or were too short to be ours */
+static volatile int rxFrames;            /* frames the ARM7 handed us (any length) */
+static volatile int rxLastLen;           /* length of the last one: padding makes it larger than our 14 bytes */
 
 static int nifiRole = NET_ROLE_HOST;
 static int nifiUp;                       /* beaconing (host) or associated (client) */
 static int nifiOn;                       /* Wifi_InitDefault succeeded */
 static int nifiScanning;
+static int nifiStall, nifiRestarts;       /* host watchdog */
+static int nifiApSeen;                   /* consecutive polls the host's beacon has been in the AP list */
+static int nifiConnecting;               /* Wifi_ConnectOpenAP() was called and we are waiting for the association */
+static int nifiConnectFrames;
+static int nifiFail;
+int nifiFailCode(void) { return nifiFail; }
 
 static void pushPacket(int base, int len) {
-    if (len <= 0 || len > NET_PKT_BYTES) return;
+    rxFrames++;
+    rxLastLen = len;
+    /* A data frame arrives with whatever the radio appended after our payload (the client-to-host direction carries
+       2 more bytes than host-to-client). Only the first NET_PKT_BYTES are ours: anything shorter is not a packet,
+       anything longer is a packet plus padding, so keep the head and ignore the tail. */
+    if (len < NET_PKT_BYTES) { rxDropped++; return; }
     int next = (rxHead + 1) % NIFI_RING;
     if (next == rxTail) { rxDropped++; return; }      /* full: drop the oldest is not worth it for 4 slots */
-    Wifi_RxRawReadPacket(base, len, (void *)rxq[rxHead]);
-    rxLen[rxHead] = len;
+    Wifi_RxRawReadPacket(base, NET_PKT_BYTES, (void *)rxq[rxHead]);
+    rxLen[rxHead] = NET_PKT_BYTES;
     rxHead = next;
 }
 
+static volatile int cbCalls, cbType;     /* every handler call, before any filtering (diagnostics) */
+
 static void onFromHost(Wifi_MPPacketType type, int base, int len) {
+    cbCalls++; cbType = (int)type;
     if (type == WIFI_MPTYPE_DATA || type == WIFI_MPTYPE_CMD) pushPacket(base, len);
 }
 
-static void onFromClient(Wifi_MPPacketType type, int base, int len, int aid) {
+/* Argument order matters and is NOT the same as onFromHost: (type, aid, address, length). The first version had
+   (type, address, length, aid): every client frame was then read from "address" 1 and the host's ARM9 died with a
+   data abort the moment the first client packet arrived. */
+static void onFromClient(Wifi_MPPacketType type, int aid, int base, int len) {
     (void)aid;
+    cbCalls++; cbType = (int)type;
     if (type == WIFI_MPTYPE_DATA || type == WIFI_MPTYPE_REPLY) pushPacket(base, len);
 }
 
@@ -51,59 +83,132 @@ static int waitReady(int frames) {
 
 int nifiStart(int role) {
     nifiRole = role;
-    if (!Wifi_InitDefault(INIT_ONLY | WIFI_LOCAL_ONLY)) return 0;     /* local-only saves >100 KB of RAM */
+    nifiStall = 0;
+    nifiFail = 0;
+    TRACE("init...");
+    if (!Wifi_InitDefault(INIT_ONLY | WIFI_LOCAL_ONLY)) { nifiFail = 1; return 0; }   /* local-only saves >100 KB of RAM */
     nifiOn = 1;
     rxHead = rxTail = 0;
-    rxDropped = 0;
+    cbCalls = 0;
+    rxDropped = 0; rxFrames = 0; rxLastLen = 0;
 
     if (role == NET_ROLE_HOST) {
-        Wifi_MultiplayerHostMode(1, NET_PKT_BYTES, NET_PKT_BYTES);
-        if (!waitReady(180)) return 0;
+        TRACE("init ok, host mode...");
+        Wifi_MultiplayerHostMode(1, NIFI_SLOT_BYTES, NIFI_SLOT_BYTES);
+        TRACE("host mode set, waiting ready...");
+        if (!waitReady(180)) { nifiFail = 2; return 0; }
+        TRACE("ready, channel+beacon");
         Wifi_SetChannel(NIFI_CHANNEL);
         Wifi_MultiplayerAllowNewClients(true);
         Wifi_MultiplayerHostName("GIFT", 4);
         Wifi_MultiplayerFromClientSetPacketHandler(onFromClient);
-        if (Wifi_BeaconStart("GIFT", NIFI_GAME_ID) < 0) return 0;
+        if (Wifi_BeaconStart("GIFT", NIFI_GAME_ID) < 0) { nifiFail = 3; return 0; }
+        TRACE("host up");
         nifiUp = 1;
     } else {
-        Wifi_MultiplayerClientMode(NET_PKT_BYTES);
-        if (!waitReady(180)) return 0;
+        Wifi_MultiplayerClientMode(NIFI_SLOT_BYTES);
+        if (!waitReady(180)) { nifiFail = 2; return 0; }
         Wifi_MultiplayerFromHostSetPacketHandler(onFromHost);
         Wifi_ScanMode();
         nifiScanning = 1;
+        nifiConnecting = 0;
         nifiUp = 0;                                                   /* nifiPoll() finishes the join */
     }
     return 1;
 }
 
+#define NIFI_HOST_STALL_FRAMES 420       /* frames (7 s) a host may spend answering a client that never finishes joining */
+#define NIFI_SETTLE_FRAMES   120         /* frames (2 s) a matching host must be heard before the client authenticates */
+#define NIFI_CONNECT_TIMEOUT 600         /* frames (10 s) before an attempt that never associates is abandoned */
+
+/* Client join. Wifi_ConnectOpenAP() restarts the scan (it clears the access-point list) and the status stays
+   ASSOCSTATUS_SEARCHING until the beacon has been heard again, so the call must be made ONCE per attempt. Calling it
+   on every poll - which a loop over "not associated yet" does - resets the list every frame and the join never
+   finishes. */
 void nifiPoll(void) {
     if (!nifiOn) return;
-    if (nifiRole == NET_ROLE_HOST) return;                            /* the ARM7 runs the beacon */
+    if (nifiRole == NET_ROLE_HOST) {                                  /* the ARM7 runs the beacon: only watch for a stall */
+        /* A host that has ANSWERED somebody (TX counts auth / assoc responses, not beacons) but has never received a
+           single game packet back has missed its post-beacon window: in the browser emulation it then stays deaf and
+           silent for good, even when its own AID mask shows the client. Restarting the radio puts it back on the air and
+           the client, which keeps retrying, joins on the second go. Only frames the host itself sent count, so foreign
+           beacons from other DSes never trigger it. */
+        int answered = Wifi_GetStats(WSTAT_TXPACKETS) > 0;
+        if (!answered || cbCalls > 0) { nifiStall = 0; return; }
+        if (++nifiStall < NIFI_HOST_STALL_FRAMES) return;
+        nifiStall = 0;
+        nifiRestarts++;
+        nifiStop();
+        nifiStart(NET_ROLE_HOST);
+        return;
+    }
 
-    if (!nifiUp) {
-        int st = Wifi_AssocStatus();
-        if (st == ASSOCSTATUS_ASSOCIATED) { nifiUp = 1; nifiScanning = 0; return; }
-        if (st == ASSOCSTATUS_DISCONNECTED || st == ASSOCSTATUS_SEARCHING || st == ASSOCSTATUS_CANNOTCONNECT) {
-            int n = Wifi_GetNumAP();
-            for (int i = 0; i < n; i++) {
-                Wifi_AccessPoint ap;
-                Wifi_GetAPData(i, &ap);
-                if (ap.nintendo.game_id == NIFI_GAME_ID && ap.nintendo.allows_connections) {
-                    Wifi_ConnectOpenAP(&ap);
-                    nifiScanning = 0;
-                    break;
-                }
-            }
-            if (!nifiScanning) { Wifi_ScanMode(); nifiScanning = 1; }
+    int st = Wifi_AssocStatus();
+    if (nifiUp) {
+        if (st == ASSOCSTATUS_DISCONNECTED || st == ASSOCSTATUS_CANNOTCONNECT) {
+            nifiUp = 0;                                               /* lost the host: scan again */
+            nifiConnecting = 0;
+            Wifi_ScanMode();
+            nifiScanning = 1;
         }
-    } else if (Wifi_AssocStatus() == ASSOCSTATUS_DISCONNECTED) {
-        nifiUp = 0;                                                    /* lost the host: scan again */
+        return;
+    }
+
+    if (st == ASSOCSTATUS_ASSOCIATED) {
+        nifiUp = 1; nifiScanning = 0; nifiConnecting = 0;
+        return;
+    }
+    if (!nifiConnecting) {
+        int n = Wifi_GetNumAP(), seen = 0;
+        for (int i = 0; i < n; i++) {
+            Wifi_AccessPoint ap;
+            Wifi_GetAPData(i, &ap);
+            if (ap.nintendo.game_id == NIFI_GAME_ID && ap.nintendo.allows_connections) {
+                seen = 1;
+                /* Let the host settle: a host that has only just started beaconing can be wedged by an authentication
+                   that arrives in its first moments (it stops answering for good). Two seconds of steady beacons first
+                   is cheap for a human and removes the race. */
+                if (++nifiApSeen < NIFI_SETTLE_FRAMES) break;
+                Wifi_ConnectOpenAP(&ap);
+                nifiConnecting = 1;
+                nifiConnectFrames = 0;
+                nifiScanning = 0;
+                nifiApSeen = 0;
+                break;
+            }
+        }
+        if (!seen) nifiApSeen = 0;                                    /* the host went quiet: start counting again */
+    } else if (st == ASSOCSTATUS_CANNOTCONNECT || ++nifiConnectFrames > NIFI_CONNECT_TIMEOUT) {
+        nifiConnecting = 0;                                           /* give this attempt up and scan again */
         Wifi_ScanMode();
         nifiScanning = 1;
     }
 }
 
+/* what the client is doing, for the HUD: 0 idle/host, 1 scanning, 2 connecting, 3 joined */
+int nifiClientPhase(void) {
+    if (!nifiOn || nifiRole == NET_ROLE_HOST) return 0;
+    return nifiUp ? 3 : (nifiConnecting ? 2 : 1);
+}
+
 int nifiReady(void) { return nifiOn && nifiUp; }
+
+/* one line of ARM7 counters for the debug HUD: frames queued to / lost from the RX ring, frames the MAC received,
+   frames queued / rejected on the TX side */
+const char *nifiStatLine(void) {
+    static char line[40];
+    if (!nifiOn) return "";
+    snprintf(line, sizeof line, "u%u t%u r%u m%x R%d",
+             (unsigned)Wifi_GetStats(WSTAT_ARM7_UPDATES), (unsigned)Wifi_GetStats(WSTAT_TXPACKETS),
+             (unsigned)Wifi_GetStats(WSTAT_RXPACKETS), (unsigned)Wifi_MultiplayerGetClientMask(),
+             nifiRestarts);
+    return line;
+}
+void nifiStats(int *frames, int *dropped, int *lastLen) {
+    if (frames) *frames = cbCalls;                       /* handler calls so far */
+    if (dropped) *dropped = rxDropped;
+    if (lastLen) *lastLen = rxLastLen * 10 + cbType;    /* length of the last frame, then its type digit */
+}
 int nifiActive(void) { return nifiOn; }
 
 void nifiStop(void) {
@@ -117,11 +222,18 @@ void nifiStop(void) {
 static int nifiSend(const void *buf, int len, void *ctx) {
     (void)ctx;
     if (!nifiOn || !nifiUp) return -1;
+#ifdef NIFI_NOSEND
+    return -1;
+#endif
     if (nifiRole == NET_ROLE_HOST) {
-        int mask = Wifi_MultiplayerGetClientMask();
+        /* Bit 0 of the client mask is the host itself, so a mask of 1 means "nobody joined". Sending to AID 16 (what
+           a naive "first set bit" loop picks for that mask) is a dswifi error path that leaks its spinlock, and the
+           next call into the library then spins forever: the console freezes the first frame it hosts. */
+        unsigned mask = (unsigned)Wifi_MultiplayerGetClientMask() & 0xFFFEu;
         if (!mask) return -1;                                         /* nobody joined yet */
         int aid = 1;
-        while (aid < 16 && !(mask & (1 << aid))) aid++;                /* the first live client */
+        while (aid < 16 && !(mask & (1u << aid))) aid++;               /* the first live client */
+        if (aid >= 16) return -1;
         return Wifi_MultiplayerHostToClientDataTxFrame(aid, buf, (size_t)len) < 0 ? -1 : len;
     }
     return Wifi_MultiplayerClientToHostDataTxFrame(buf, (size_t)len) < 0 ? -1 : len;
@@ -143,6 +255,10 @@ const NetLink *nifiLink(void) { return &nifiNetLink; }
 #else  /* !__BLOCKSDS__ */
 
 int nifiStart(int role) { (void)role; return 0; }
+int nifiFailCode(void) { return 0; }
+int nifiClientPhase(void) { return 0; }
+const char *nifiStatLine(void) { return ""; }
+void nifiStats(int *frames, int *dropped, int *lastLen) { if (frames) *frames = 0; if (dropped) *dropped = 0; if (lastLen) *lastLen = 0; }
 void nifiPoll(void) { }
 int nifiReady(void) { return 0; }
 int nifiActive(void) { return 0; }

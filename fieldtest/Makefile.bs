@@ -28,3 +28,7 @@ $(ROM): $(ELF)
 	$(BLOCKSDS)/tools/ndstool/ndstool -c $@ \
 		-7 $(BLOCKSDS)/sys/default_arm7/arm7.elf -9 $(ELF) \
 		-b $(BLOCKSDS)/sys/icon.bmp "fieldtest;BlocksDS build"
+	@# ndstool writes the cartridge capacity into the header (a power of two) but leaves the file shorter; melonDS then
+	@# warns "bad ROM size" and reads past the end. Pad the file to the capacity the header declares (byte 0x14: 128 KB << n).
+	@cap=$$(( 131072 << $$(od -An -tu1 -j20 -N1 $@ | tr -d ' ') )); \
+	 sz=$$(stat -c %s $@); if [ $$sz -lt $$cap ]; then truncate -s $$cap $@; fi

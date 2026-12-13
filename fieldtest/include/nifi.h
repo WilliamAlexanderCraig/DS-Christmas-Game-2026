@@ -19,6 +19,14 @@ int nifiReady(void);
 const NetLink *nifiLink(void);
 /* 1 if the wifi library was initialised at all (so it can be shut down) */
 int nifiActive(void);
+/* why nifiStart() failed: 0 none, 1 Wifi_InitDefault, 2 mode not ready, 3 beacon (host only) */
+int nifiFailCode(void);
+/* client progress for the HUD: 0 not a client, 1 scanning, 2 connecting, 3 joined */
+int nifiClientPhase(void);
+/* frames the radio delivered, frames discarded, length of the last frame (diagnostics for the HUD) */
+void nifiStats(int *frames, int *dropped, int *lastLen);
+/* ARM7 radio counters as one short string (empty when the radio is off) */
+const char *nifiStatLine(void);
 void nifiStop(void);
 
 #endif

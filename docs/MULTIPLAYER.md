@@ -280,6 +280,41 @@ What can and cannot be checked where:
   The relay itself was verified independently (a binary frame sent by one WebSocket client arrived at the other). The
   two-tab join therefore still needs a real browser on the user's machine - the game side is ready for it.
 
+## 8c. The two-console page (`docs/duo/`) and what testing it found
+
+`/duo/` runs two copies of the player side by side (each in an iframe with `?embed=1`), each with its own key map, linked
+over the player's Wi-Fi bridge. **Start 2-player** presses [X] (host) on console 1, then [B] (join) on console 2 1.5 s
+later. Link choices: *this page* (private `BroadcastChannel` room, no server), *relay* (WebSocket via `tools/mp_relay.py`,
+for two computers: open `/duo/?only=a` on one and `/duo/?only=b` on the other with the same `?relay=wss://…&room=…`).
+
+Key bindings: `docs/duo/duo-keys.js` is pure logic (no DOM). One key drives at most one DS button on one console; rebinding
+displaces the old owner; focus loss releases everything. `tools/run_duo_mutants.sh` runs 24 checks and six mutants.
+Relay: `tools/run_relay_mutants.sh` runs 15 tests (isolation, order, size/type limits, room cap, origin allow-list, a stalled
+client cannot stall others, flood keeps the newest frames) and six mutants. Both suites pass and every mutant is caught.
+
+Bugs the end-to-end testing found (all fixed):
+
+| Bug | Symptom | Fix |
+|---|---|---|
+| Every emulated console had Wi-Fi MAC `00:09:BF:11:22:33` | two consoles could never associate | `duoAssignMac()` patches the firmware MAC per console (a = …:33, b = …:34) |
+| Host picked AID 16 when nobody had joined (mask bit 0 is the host itself) | dswifi error path leaks its spinlock; host froze on its first hosted frame | `nifiSend` masks bit 0 and returns -1 with no client |
+| Host handler argument order: `onFromClient(type, aid, base, len)`, not `(type, base, len, aid)` | host ARM9 data-aborted on the first client packet | signature corrected (also in `nifitest`) |
+| Local player never published to the net layer | peer drawn at (0,0) | `netSetMe()` every frame |
+| Client authenticated the instant it saw a beacon | host sometimes missed its post-beacon window and went deaf | client waits 2 s of steady beacons first (`NIFI_SETTLE_FRAMES`) |
+| Host deaf after answering a client that never sent a packet | no link until reboot | host watchdog restarts the radio after 7 s (`NIFI_HOST_STALL_FRAMES`) |
+| Bridge lost frames during bursts (8 per pump) | CMD retries dropped | 32 per pump |
+| Relay disconnect left the console offline | silent | WebSocket bridge reconnects with 0.5 s to 8 s back-off |
+| `ndstool` writes a short file under a 1 MB header | melonDS "bad ROM size" | `Makefile.bs` pads to the capacity in the header |
+
+Honest status of the browser link: the radio emulation is timing-sensitive (melonDS even has a hack for it, "extend the
+post-beacon interval"), and frames crossing a browser are far slower than two DSes a metre apart. After the fixes the link
+formed on the first try in 10 of 11 fresh-browser runs; the one failure was stuck "waiting for peer", which is why Start
+retries automatically (reset both, start again, up to 3 tries). The retry path itself was tested with `?forcefail=1`
+(first attempt declared failed, second linked). Real-hardware behaviour is unverified: it needs two DS Lites.
+
+Debug builds: `make -f Makefile.bs DEFINES='-Diprintf=printf -DNIFI_STATS'` puts ARM7 counters on the HUD; `-DNIFI_TRACE`
+prints phase markers; `?wifitrace=1` on the player records the first 400 frames in `window.__wifiTrace`.
+
 ## 9. Decisions needed from the user
 
 1. **2 players only, or up to 4?** (2 is much cheaper: direct transfers, one remote actor to draw and interpolate.)

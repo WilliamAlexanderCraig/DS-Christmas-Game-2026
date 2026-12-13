@@ -8,6 +8,7 @@
  * Also honours ?controls=1 so a link can drop straight into the editor.
  */
 (() => {
+  if (new URLSearchParams(location.search).get('embed') === '1') return;   /* the duo page has its own controls */
   const PANEL = '#bindingsPanel';
   const ADV_TOGGLE = '#advancedToggleBtn';
   const ADV_CONTENT = '#advancedContent';
