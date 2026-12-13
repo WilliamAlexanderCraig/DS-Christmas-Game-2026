@@ -7,6 +7,8 @@ BLOCKSDS            ?= /opt/data/nds-dev/wonderful/thirdparty/blocksds/core
 BLOCKSDSEXT         ?= /opt/data/nds-dev/wonderful/thirdparty/blocksds/external
 WONDERFUL_TOOLCHAIN ?= /opt/data/nds-dev/wonderful
 
+include $(dir $(abspath $(firstword $(MAKEFILE_LIST))))levels.mk
+
 NAME        := arm9bs
 SOURCEDIRS  := source data
 INCLUDEDIRS := include

@@ -6,6 +6,7 @@ $(error "Please set DEVKITARM in your environment. export DEVKITARM=<path to>dev
 endif
 
 include $(DEVKITARM)/ds_rules
+include $(dir $(abspath $(firstword $(MAKEFILE_LIST))))levels.mk
 
 #---------------------------------------------------------------------------------
 # one source tree, two builds: make MODE=chase | make MODE=side

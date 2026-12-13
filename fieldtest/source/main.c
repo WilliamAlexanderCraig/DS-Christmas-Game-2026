@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include "skeleton.h"
 #include "anim.h"
+#include "levels.h"
 #include "npc.h"
 #include "water.h"
 #include "grass.h"
@@ -386,7 +387,10 @@ static int held, itemRest;
    A scene is: a solid table (boxes[]), decorative boxes, coins, a spawn point, one doorway to the other scene, and
    the textures it needs. Only ONE is resident. Walking through a doorway fades out, saves this scene's coins,
    frees ALL texture memory (glResetTextures), builds the other scene and uploads only its textures. */
-enum { SC_MEADOW, SC_SNOW, SC_COUNT };
+enum { SC_MEADOW, SC_SNOW, SC_LEVEL, SC_COUNT };      /* SC_LEVEL: one of the levels baked from the level files in levels/ (levels.h); curLevel says which */
+static int curLevel;
+static int levelCoinsTotal;                       /* coins this level started with: the tally when you reach its exit */
+static char levelMsg[40];                         /* shown in the meadow after leaving a level by its exit */
 static int scene = SC_MEADOW;
 static int sceneLive;                            /* 0 until the first loadScene(): nothing to save yet */
 static int treeBase, treeCount;                  /* this scene's tree trunks: boxes[treeBase .. treeBase+treeCount) */
@@ -485,6 +489,7 @@ static int touchIn(int x0, int y0, int x1, int y1, touchPosition *t) {
     return t->px >= x0 && t->px < x1 && t->py >= y0 && t->py < y1;
 }
 
+static int touchPx, touchPy;                 /* where the stylus is (valid while KEY_TOUCH is held): the boot menu reads it */
 static void readInput(void) {
     scanKeys();
     keys = keysHeld();
@@ -494,6 +499,7 @@ static void readInput(void) {
     tMoving = 0;
     int touchY = 0;
     if (keys & KEY_TOUCH) {
+        touchPx = t.px; touchPy = t.py;
         if (t.px < 120) {                       /* left: movement stick */
             int dx = t.px - 60, dy = t.py - 96;
             if (abs(dx) > 14 || abs(dy) > 14) {
@@ -2178,7 +2184,7 @@ static void hudPrint(int r) {
 #endif
     case 13: iprintf("\x1b[13;1H\x1b[37mu%d.%d c%d.%d w%d.%d o%d.%d ", T10(profShow[PF_UPD]), T10(profShow[PF_CAM]), T10(profShow[PF_WORLD]), T10(profShow[PF_OTHER])); break;
     case 4:  iprintf("\x1b[4;19H\x1b[37mtex %3dK  ", (int)(texBytes >> 10)); break;
-    case 5:  iprintf("\x1b[5;19H\x1b[37m%s ld %3dms", scene == SC_MEADOW ? "A" : "B", (int)(loadTicks * 1000u / 32728u)); break;
+    case 5:  iprintf("\x1b[5;19H\x1b[37m%s ld %3dms", scene == SC_MEADOW ? "A" : scene == SC_SNOW ? "B" : "L", (int)(loadTicks * 1000u / 32728u)); break;
     case 14: iprintf(pa.sprintBlend > 2048 || sprintLatch ? "\x1b[14;19H\x1b[32m[ Y ]\x1b[39m sprint*" : "\x1b[14;19H\x1b[35m[ Y ]\x1b[39m sprint "); break;
     case 15: iprintf("\x1b[15;1H\x1b[37mplr %d.%d bld %d.%d sub %d.%d ", T10(profShow[PF_PLAYER]), T10(profBuildShow), T10(profSubShow)); break;
     case 16: iprintf("\x1b[16;1H\x1b[37mfl %d.%d hud %d.%d en %d.%d ", T10(profShow[PF_FLUSH]), T10(profShow[PF_HUD]), T10(profShow[PF_EN])); break;
@@ -2205,7 +2211,7 @@ static void hudPrint(int r) {
         iprintf("\x1b[K");
         break;
     case 22:
-        iprintf("\x1b[22;1H\x1b[37m %-30s", !inMeadow() ? "obj: the arch leads home" : goalReached ? "obj: you made it up here!"
+        iprintf("\x1b[22;1H\x1b[37m %-30s", scene == SC_LEVEL ? (levelDefs[curLevel].hasExit ? "obj: find the exit" : "obj: explore") : !inMeadow() ? "obj: the arch leads home" : goalReached ? "obj: you made it up here!"
                                 : doorEverOpened ? "obj: cross the pit, climb up"
                                 : (everKilled || coinCount) ? "obj: open the east door (B)"
                                 : "obj: beat the shard (X)");
@@ -2473,7 +2479,7 @@ static const float snowCoin[][2] = {
 static int xmasTree = -1;
 static Coin savedCoins[SC_COUNT][MAX_COINS];                /* a scene's coins as you left them */
 static u8 sceneVisited[SC_COUNT];
-static const float sceneSpawn[SC_COUNT][3] = { { 0.0f, 0.0f, 16384.0f }, { 0.0f, -6.2f, 8192.0f } };   /* x, z, yaw: 0 = +x, 8192 = +z, 16384 = -x, 24576 = -z */
+static float sceneSpawn[SC_COUNT][3] = { { 0.0f, 0.0f, 16384.0f }, { 0.0f, -6.2f, 8192.0f }, { 0.0f, 0.0f, 8192.0f } };   /* x, z, yaw: 0 = +x, 8192 = +z, 16384 = -x, 24576 = -z */
 
 static void addDeco(float cx, float cz, float w, float d, float top, float h, int r, int g, int b) {
     if (ndeco < MAX_DECO) deco[ndeco++] = (Box){ cx, cz, w, d, top, h, (u8)r, (u8)g, (u8)b, 0 };
@@ -2565,6 +2571,48 @@ static void buildSnow(void) {
     boundsX0 = -11.0f; boundsX1 = 11.0f; boundsZ0 = -9.0f; boundsZ1 = 9.0f;
 }
 
+/* A level from the editor (levels.h): a floor, four walls, the solid blocks, the trees (trunks contiguous, crowns first in the decoration
+   list: drawTrees relies on both), the decorative blocks, the exit gate. The same boxes docs/editor/level-lib.mjs draws as the preview. */
+static void levelPrepare(void) {
+    const LevelDef *lv = &levelDefs[curLevel];
+    sceneSpawn[SC_LEVEL][0] = lv->spawnX; sceneSpawn[SC_LEVEL][1] = lv->spawnZ; sceneSpawn[SC_LEVEL][2] = (float)lv->spawnYaw;
+}
+
+static void buildLevel(void) {
+    const LevelDef *lv = &levelDefs[curLevel];
+    const int snow = lv->theme == 1;
+    const u8 fl[3] = { snow ? 200 : 96, snow ? 210 : 112, snow ? 226 : 88 };
+    const u8 wl[3] = { snow ? 176 : 138, snow ? 184 : 130, snow ? 200 : 116 };
+    const float T = 0.6f, hw = lv->w * 0.5f, hd = lv->d * 0.5f;
+    int n = 0;
+    boxes = boxesB;
+    addBox(&n, 0.0f, 0.0f, lv->w, lv->d, 0.0f, 0.5f, fl[0], fl[1], fl[2], BF_GRASS);                       /* the floor (textured top) */
+    addBox(&n, 0.0f, -hd - T * 0.5f, lv->w + 2 * T, T, 2.4f, 2.4f, wl[0], wl[1], wl[2], 0);                 /* walls: too tall to jump */
+    addBox(&n, 0.0f,  hd + T * 0.5f, lv->w + 2 * T, T, 2.4f, 2.4f, wl[0], wl[1], wl[2], 0);
+    addBox(&n, -hw - T * 0.5f, 0.0f, T, lv->d, 2.4f, 2.4f, wl[0], wl[1], wl[2], 0);
+    addBox(&n,  hw + T * 0.5f, 0.0f, T, lv->d, 2.4f, 2.4f, wl[0], wl[1], wl[2], 0);
+    for (int i = 0; i < lv->nblocks; i++) {
+        const LvlBlock *b = &lv->blocks[i];
+        if (b->solid && n < MAX_BOX - lv->ntrees) addBox(&n, b->x, b->z, b->w, b->d, b->top, b->top - b->bottom, b->r, b->g, b->b, 0);
+    }
+    treeBase = n; treeCount = lv->ntrees; xmasTree = -1;
+    ndeco = 0;
+    for (int i = 0; i < lv->ntrees; i++) {
+        const float x = lv->trees[i].x, z = lv->trees[i].z, k = (float)((i * 7) % 5) * 0.05f;
+        if (n < MAX_BOX) addBox(&n, x, z, 0.55f, 0.55f, 2.7f, 2.7f, snow ? 88 : 104, snow ? 62 : 72, snow ? 44 : 46, BF_TREE);
+        if (snow) { addDeco(x, z, 2.3f, 2.3f, 4.0f, 1.3f, 30 + k * 40, 80 + k * 40, 62); addDeco(x, z, 1.4f, 1.4f, 4.9f, 0.9f, 206, 224, 232); }
+        else      { addDeco(x, z, 2.3f, 2.3f, 4.0f, 1.3f, 52 + k * 80, 118 + k * 60, 62); addDeco(x, z, 1.4f, 1.4f, 4.9f, 0.9f, 66 + k * 80, 138 + k * 60, 74); }
+    }
+    for (int i = 0; i < lv->nblocks; i++) {
+        const LvlBlock *b = &lv->blocks[i];
+        if (!b->solid) addDeco(b->x, b->z, b->w, b->d, b->top, b->top - b->bottom, b->r, b->g, b->b);
+    }
+    nbox = n;
+    if (lv->hasExit) portal = (Portal){ lv->exitX, lv->exitZ, 0.70f, 0.45f, SC_MEADOW, 0.0f, 5.2f, 24576, 240, 190, 90 };
+    else             portal = (Portal){ 1000.0f, 1000.0f, 0.70f, 0.45f, SC_MEADOW, 0.0f, 5.2f, 24576, 240, 190, 90 };   /* nowhere: it never triggers */
+    boundsX0 = -hw; boundsX1 = hw; boundsZ0 = -hd; boundsZ1 = hd;
+}
+
 /* Unload the current scene and load `id`; the player appears at (ax, az) facing ayaw. Everything that is scene-specific is
    rebuilt from scratch: the solid table, the decoration, the coins and ALL of texture VRAM. */
 static void loadScene(int id, float ax, float az, int ayaw) {
@@ -2573,6 +2621,7 @@ static void loadScene(int id, float ax, float az, int ayaw) {
         memcpy(savedCoins[scene], coins, sizeof(coins));
         sceneVisited[scene] = 1;
     }
+    if (id == SC_LEVEL) sceneVisited[SC_LEVEL] = 0;          /* a level always starts fresh, its coins all back */
     if (held) itemScene = id;                                /* a carried crate comes with you */
     glResetTextures();                                       /* free every texture and palette ... */
     texBytes = 0;
@@ -2581,9 +2630,10 @@ static void loadScene(int id, float ax, float az, int ayaw) {
 #ifdef DBG_B_THEME0
     else                 { grassInit(0); treeInit(1); buildSnow(); }
 #else
+    else if (id == SC_LEVEL) { const int sn = levelDefs[curLevel].theme == 1; grassInit(sn); treeInit(sn); buildLevel(); }
     else                 { grassInit(1); treeInit(1); buildSnow(); }
 #endif
-    if (id == SC_MEADOW) glClearColor(20, 24, 40, 31); else glClearColor(44, 58, 90, 31);
+    if (id == SC_MEADOW || (id == SC_LEVEL && levelDefs[curLevel].theme == 0)) glClearColor(20, 24, 40, 31); else glClearColor(44, 58, 90, 31);
     fxBuildAll();
     if (sceneVisited[id]) memcpy(coins, savedCoins[id], sizeof(coins));
     else {
@@ -2594,6 +2644,10 @@ static void loadScene(int id, float ax, float az, int ayaw) {
             spawnCoin(13.3f, 1.8f + COIN_H, 1.2f, 0, 0, 0, 1);            /* three coins on the goal ledge, for the climb */
             spawnCoin(13.9f, 1.8f + COIN_H, 1.8f, 0, 0, 0, 1);
             spawnCoin(13.3f, 1.8f + COIN_H, 2.4f, 0, 0, 0, 1);
+        } else if (id == SC_LEVEL) {
+            const LevelDef *lv = &levelDefs[curLevel];
+            for (int i = 0; i < lv->ncoins; i++) spawnCoin(lv->coins[i].x, lv->coins[i].y + COIN_H, lv->coins[i].z, 0, 0, 0, 1);
+            levelCoinsTotal = lv->ncoins;
         } else {
             for (int i = 0; i < (int)(sizeof(snowCoin) / sizeof(snowCoin[0])); i++)
                 spawnCoin(snowCoin[i][0], COIN_H, snowCoin[i][1], 0, 0, 0, 1);
@@ -2618,6 +2672,12 @@ static void checkPortal(void) {
     if (dx < 0.0f) dx = -dx;
     if (dz < 0.0f) dz = -dz;
     if (dx < portal.hw && dz < portal.hd) {
+        if (scene == SC_LEVEL) {                              /* the exit: count what you collected before the scene is torn down */
+            int left = 0;
+            for (int i = 0; i < MAX_COINS; i++) if (coins[i].on && coins[i].rest) left++;
+            int got = levelCoinsTotal - left; if (got < 0) got = 0;
+            snprintf(levelMsg, sizeof levelMsg, "level done! coins %d/%d", got, levelCoinsTotal);
+        }
         trans = 1; transT = 0;
         tDest = portal.dest; tX = portal.ax; tZ = portal.az; tYaw = portal.ayaw;
     }
@@ -2637,7 +2697,9 @@ static int stepTransition(void) {                             /* returns 1 if th
         swiWaitForVBlank();                                   /* let the GPU finish its last frame before VRAM is rewritten */
         loadScene(tDest, tX, tZ, tYaw);
         trans = 3; transT = 0;
-        say(scene == SC_MEADOW ? "back in the meadow" : "the snow yard", 90);
+        if (scene == SC_LEVEL) say(levelDefs[curLevel].name, 120);
+        else if (scene == SC_MEADOW && levelMsg[0]) { say(levelMsg, 180); levelMsg[0] = 0; }
+        else say(scene == SC_MEADOW ? "back in the meadow" : "the snow yard", 90);
         return 1;
     }
     setBrightness(3, -(16 - (++transT * 16) / TRANS_FRAMES));
@@ -2649,24 +2711,54 @@ static int stepTransition(void) {                             /* returns 1 if th
 /* ---- the boot choice ---------------------------------------------------------
    A, X or B decides what this console is: alone, the host of a two-player game, or a guest. The
    touch zones for [X] [A] [B] are the same keys, so it works with a stylus too. */
+static void startLevel(int i) {            /* one player only: a level is not part of the two-player game */
+    curLevel = i; levelPrepare();
+    tDest = SC_LEVEL; tX = levelDefs[i].spawnX; tZ = levelDefs[i].spawnZ; tYaw = levelDefs[i].spawnYaw;
+    trans = 1; transT = 0;
+}
+
 static void menuStep(void) {
     static u32 prev;
-    static int drawn;
+    static int drawn, page, sel;
     u32 pr = keys & ~prev;
     prev = keys;
     if (!drawn) {
         consoleClear();
-        iprintf("\x1b[1;1H\x1b[37m      GIFT       ");
-        iprintf("\x1b[3;1H\x1b[33m[ A ]  one player");
-        iprintf("\x1b[5;1H\x1b[33m[ X ]  host a game");
-        iprintf("\x1b[7;1H\x1b[33m[ B ]  join a game");
-        iprintf("\x1b[10;1H\x1b[36m(touch the buttons  ");
-        iprintf("\x1b[11;1H\x1b[36m too)               ");
+        if (page == 0) {
+            iprintf("\x1b[1;1H\x1b[37m      GIFT       ");
+            iprintf("\x1b[3;1H\x1b[33m[ A ]  one player");
+            iprintf("\x1b[5;1H\x1b[33m[ X ]  host a game");
+            iprintf("\x1b[7;1H\x1b[33m[ B ]  join a game");
+            if (levelCount > 0) iprintf("\x1b[9;1H\x1b[33m[START] my levels");
+            iprintf("\x1b[12;1H\x1b[36m(touch the buttons  ");
+            iprintf("\x1b[13;1H\x1b[36m too)               ");
+        } else {
+            iprintf("\x1b[1;1H\x1b[37m    MY LEVELS    ");
+            for (int i = 0; i < levelCount && i < MAX_LEVELS; i++)
+                iprintf("\x1b[%d;1H\x1b[%dm%c %-24.24s", 3 + i, i == sel ? 33 : 37, i == sel ? '>' : ' ', levelDefs[i].name);
+            iprintf("\x1b[14;1H\x1b[36mup/down choose, A play  ");
+            iprintf("\x1b[15;1H\x1b[36mB back                  ");
+        }
         drawn = 1;
     }
-    if (pr & KEY_A) bootMenu = 0;
-    else if (pr & KEY_X) { mpBegin(NET_ROLE_HOST, nifiLink()); bootMenu = 0; }
-    else if (pr & KEY_B) { mpBegin(NET_ROLE_CLIENT, nifiLink()); bootMenu = 0; }
+    if ((pr & KEY_TOUCH) && touchPx < 150) {      /* the stylus: tap a line of text (console rows are 8 px) */
+        if (page == 0 && levelCount > 0 && touchPy >= 56 && touchPy < 80) pr |= KEY_START;
+        else if (page == 1) {
+            int i = (touchPy - 16) / 8;
+            if (touchPy >= 16 && i < levelCount && i < MAX_LEVELS) { sel = i; pr |= KEY_A; }
+        }
+    }
+    if (page == 0) {
+        if (pr & KEY_A) bootMenu = 0;
+        else if (pr & KEY_X) { mpBegin(NET_ROLE_HOST, nifiLink()); bootMenu = 0; }
+        else if (pr & KEY_B) { mpBegin(NET_ROLE_CLIENT, nifiLink()); bootMenu = 0; }
+        else if ((pr & KEY_START) && levelCount > 0) { page = 1; sel = 0; drawn = 0; }
+    } else {
+        if ((pr & KEY_UP) && sel > 0) { sel--; drawn = 0; }
+        if ((pr & KEY_DOWN) && sel < levelCount - 1) { sel++; drawn = 0; }
+        if (pr & KEY_B) { page = 0; drawn = 0; }
+        if (pr & KEY_A) { startLevel(sel); bootMenu = 0; }
+    }
     if (!bootMenu) { consoleClear(); hudReset = 1; return; }
 
     /* the world behind the menu: camera settles, nothing simulates */
@@ -2712,6 +2804,9 @@ int main(void) {
     vnyaw = angleOf(DOOR_X - vnx, 0.0f - vnz);
 #ifndef SCRIPT_START_SCENE
 #define SCRIPT_START_SCENE SC_MEADOW
+#endif
+#ifdef SCRIPT_LEVEL
+    curLevel = SCRIPT_LEVEL; levelPrepare();
 #endif
     loadScene(SCRIPT_START_SCENE, sceneSpawn[SCRIPT_START_SCENE][0], sceneSpawn[SCRIPT_START_SCENE][1], (int)sceneSpawn[SCRIPT_START_SCENE][2]);
 
@@ -2777,6 +2872,9 @@ int main(void) {
                 ex = SCRIPT_ENEMY_X; ez = SCRIPT_ENEMY_Z; ey = 0.0f; eHavePath = 0; eSearching = 0; eAtkT = 0;
 #endif
             }
+#endif
+#ifdef SCRIPT_TELE2_AT                       /* test: a second teleport (collect a coin, then reach the exit) */
+            if (frame == SCRIPT_TELE2_AT) { px = SCRIPT_T2X; py = SCRIPT_T2Y; pz = SCRIPT_T2Z; vy = 0.0f; }
 #endif
 #ifdef SCRIPT_DOOR_AT
             if (frame == SCRIPT_DOOR_AT && doorState == 0) doorState = 1;

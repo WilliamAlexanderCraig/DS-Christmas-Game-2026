@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<title>Level editor — Christmas 2026</title>
+<link rel="stylesheet" href="./editor.css?v=202612131715">
+</head>
+<body>
+<header class="top">
+  <a class="back" href="../">&larr; Christmas 2026</a>
+  <h1>Level editor</h1>
+  <div class="lib">
+    <select id="levelSel" aria-label="Your levels"></select>
+    <button id="newBtn" type="button" title="Start a new empty level">New</button>
+    <button id="dupBtn" type="button" title="Copy this level">Copy</button>
+    <button id="delBtn" type="button" title="Delete this level from this browser">Delete</button>
+    <select id="exampleSel" aria-label="Open an example"><option value="">Examples&hellip;</option></select>
+  </div>
+  <div class="spacer"></div>
+  <button id="undoBtn" type="button" title="Undo (Ctrl+Z)">&#8630; Undo</button>
+  <button id="redoBtn" type="button" title="Redo (Ctrl+Y)">Redo &#8631;</button>
+</header>
+
+<main class="layout">
+  <aside class="tools" aria-label="Tools">
+    <h2>Tools</h2>
+    <div id="toolList" role="radiogroup" aria-label="Tool">
+      <button type="button" class="tool" data-tool="select" role="radio" aria-checked="true"><b>Select</b><kbd>V</kbd></button>
+      <button type="button" class="tool" data-tool="block" role="radio" aria-checked="false"><b>Block</b><kbd>B</kbd></button>
+      <button type="button" class="tool" data-tool="tree" role="radio" aria-checked="false"><b>Tree</b><kbd>T</kbd></button>
+      <button type="button" class="tool" data-tool="coin" role="radio" aria-checked="false"><b>Coin</b><kbd>C</kbd></button>
+      <button type="button" class="tool" data-tool="spawn" role="radio" aria-checked="false"><b>Spawn</b><kbd>S</kbd></button>
+      <button type="button" class="tool" data-tool="exit" role="radio" aria-checked="false"><b>Exit</b><kbd>E</kbd></button>
+      <button type="button" class="tool" data-tool="delete" role="radio" aria-checked="false"><b>Delete</b><kbd>X</kbd></button>
+    </div>
+    <h2>Grid</h2>
+    <div id="gridList" class="seg" role="radiogroup" aria-label="Snap grid">
+      <button type="button" data-grid="0.25" role="radio" aria-checked="false">&frac14;</button>
+      <button type="button" data-grid="0.5" role="radio" aria-checked="true">&frac12;</button>
+      <button type="button" data-grid="1" role="radio" aria-checked="false">1</button>
+    </div>
+    <h2>New blocks</h2>
+    <label class="check"><input id="newSolid" type="checkbox" checked> Solid (you bump into it)</label>
+    <label class="field">Height of the top <input id="newTop" type="number" min="0.05" max="8" step="0.25" value="1"></label>
+    <label class="field">Floats above <input id="newBottom" type="number" min="0" max="7.95" step="0.25" value="0"></label>
+    <div id="palette" class="palette" role="radiogroup" aria-label="Block colour"></div>
+    <p class="hint">Jump ~1.1 &middot; double jump ~2.2 &middot; the player is 1.5 tall.</p>
+  </aside>
+
+  <section class="center">
+    <div class="mapwrap">
+      <canvas id="map" tabindex="0" aria-label="Top-down map of the level"></canvas>
+      <div class="mapbar"><span id="coords">x 0.0  z 0.0</span><span id="mapHelp">drag the middle/right mouse button to pan &middot; wheel to zoom</span><button id="fitBtn" type="button" class="ghost">Fit</button></div>
+    </div>
+    <div class="viewwrap">
+      <div class="viewbar"><b>3D preview</b>
+        <span class="seg" id="viewMode" role="radiogroup" aria-label="Camera"><button type="button" data-mode="orbit" role="radio" aria-checked="true">Orbit</button><button type="button" data-mode="game" role="radio" aria-checked="false">As the game sees the spawn</button></span>
+        <button id="refit3d" type="button" class="ghost">Reset view</button>
+      </div>
+      <canvas id="view" aria-label="3D preview of the level"></canvas>
+      <p id="noGL" class="warnmsg" hidden>This browser could not start WebGL, so there is no 3D preview. The map and everything else work.</p>
+    </div>
+  </section>
+
+  <aside class="side">
+    <section aria-label="Level settings">
+      <h2>Level</h2>
+      <label class="field">Name <input id="name" maxlength="24" autocomplete="off"></label>
+      <div class="row">
+        <label class="field">Theme <select id="theme"><option value="meadow">Meadow</option><option value="snow">Snow</option></select></label>
+        <label class="field">Floor width <input id="sizeW" type="number" min="8" max="40" step="1"></label>
+        <label class="field">Floor depth <input id="sizeD" type="number" min="8" max="40" step="1"></label>
+      </div>
+    </section>
+
+    <section aria-label="Selected thing"><h2 id="inspTitle">Selected</h2><div id="inspector"></div></section>
+
+    <section aria-label="How full the game's tables are"><h2>Room left</h2><div id="budget" class="budget"></div></section>
+
+    <section aria-label="Problems"><h2>Problems</h2><ul id="problems" class="problems"></ul></section>
+
+    <section aria-label="Put it in the game"><h2>Put it in the game</h2>
+      <ol class="steps">
+        <li>Fix anything red above.</li>
+        <li><a id="repoLink" class="button primary" target="_blank" rel="noopener">Add to the repo on GitHub</a> then press <b>Commit changes</b> there.</li>
+        <li>The next build bakes it in. On the DS: boot menu &rarr; <b>START</b> &rarr; pick the level.</li>
+      </ol>
+      <div class="actions">
+        <button id="dlBtn" type="button">Download .json</button>
+        <button id="copyBtn" type="button">Copy .json</button>
+        <label class="button file">Open .json<input id="openFile" type="file" accept=".json,application/json" hidden></label>
+      </div>
+      <p id="saveMsg" class="msg" role="status" aria-live="polite"></p>
+    </section>
+  </aside>
+</main>
+<script type="module" src="./editor.js?v=202612131715"></script>
+</body>
+</html>

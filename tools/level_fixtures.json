@@ -1,0 +1,6891 @@
+[
+{
+"name": "ok_default",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "ok_full",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Full! level, v2",
+"theme": "snow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": {
+"x": 8,
+"z": -6
+},
+"blocks": [
+{
+"x": 4,
+"z": 2,
+"w": 3,
+"d": 3,
+"top": 0.5,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 4,
+"z": 2,
+"w": 1,
+"d": 1,
+"top": 1.8,
+"bottom": 0.5,
+"color": [
+200,
+50,
+50
+],
+"solid": true
+},
+{
+"x": -5,
+"z": -5,
+"w": 6,
+"d": 0.5,
+"top": 2.0,
+"bottom": 0,
+"color": [
+112,
+104,
+94
+],
+"solid": true
+},
+{
+"x": -8,
+"z": 5,
+"w": 2,
+"d": 2,
+"top": 3.5,
+"bottom": 2.5,
+"color": [
+150,
+190,
+224
+],
+"solid": false
+},
+{
+"x": 0,
+"z": 6,
+"w": 1,
+"d": 1,
+"top": 0.1,
+"bottom": 0,
+"color": [
+226,
+196,
+96
+],
+"solid": false
+}
+],
+"trees": [
+{
+"x": -3,
+"z": 4
+},
+{
+"x": 6,
+"z": -4
+}
+],
+"coins": [
+{
+"x": 4,
+"z": 2,
+"y": 1.8
+},
+{
+"x": -2,
+"z": -2,
+"y": 0
+},
+{
+"x": 9,
+"z": 8,
+"y": 0
+}
+]
+},
+"codes": []
+},
+{
+"name": "bad_format",
+"level": {
+"format": "nope",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": [
+"FORMAT"
+]
+},
+{
+"name": "bad_version",
+"level": {
+"format": "ds-level",
+"version": 2,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": [
+"FORMAT"
+]
+},
+{
+"name": "blocks_not_list",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": "x",
+"trees": [],
+"coins": []
+},
+"codes": [
+"FORMAT"
+]
+},
+{
+"name": "name_empty",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": [
+"NAME"
+]
+},
+{
+"name": "name_accent",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "caf\u00e9",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": [
+"NAME"
+]
+},
+{
+"name": "name_long",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "xxxxxxxxxxxxxxxxxxxxxxxxx",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": [
+"NAME"
+]
+},
+{
+"name": "name_max_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "YYYYYYYYYYYYYYYYYYYYYYYY",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "theme_bad",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "lava",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": [
+"THEME"
+]
+},
+{
+"name": "size_small",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 7.9,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": [
+"SIZE"
+]
+},
+{
+"name": "size_big",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 40.05
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": [
+"SIZE"
+]
+},
+{
+"name": "size_edges_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 8,
+"d": 40
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "yaw_missing",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": [
+"YAW"
+]
+},
+{
+"name": "yaw_wraps_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 725
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "spawn_outside",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 11.8,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": [
+"SPAWN_RANGE"
+]
+},
+{
+"name": "spawn_edge_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 11.7,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "spawn_in_block",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 0,
+"z": 0,
+"w": 3,
+"d": 3,
+"top": 2,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"SPAWN_BLOCKED"
+]
+},
+{
+"name": "spawn_beside_block_pad",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 1.2,
+"z": 0,
+"w": 2,
+"d": 2,
+"top": 2,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"SPAWN_BLOCKED"
+]
+},
+{
+"name": "spawn_clear_of_block",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 2.3,
+"z": 0,
+"w": 2,
+"d": 2,
+"top": 2,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "spawn_on_low_lip_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 0,
+"z": 0,
+"w": 3,
+"d": 3,
+"top": 0.15,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "spawn_under_overhead_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 0,
+"z": 0,
+"w": 3,
+"d": 3,
+"top": 3,
+"bottom": 1.6,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "spawn_in_decor_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 0,
+"z": 0,
+"w": 3,
+"d": 3,
+"top": 2,
+"bottom": 0,
+"color": [
+1,
+2,
+3
+],
+"solid": false
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "spawn_in_tree",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [
+{
+"x": 0.3,
+"z": 0
+}
+],
+"coins": []
+},
+"codes": [
+"SPAWN_BLOCKED"
+]
+},
+{
+"name": "block_thin",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 5,
+"z": 5,
+"w": 0.05,
+"d": 2,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"BLOCK_FIELD"
+]
+},
+{
+"name": "block_tall",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 5,
+"z": 5,
+"w": 2,
+"d": 2,
+"top": 8.05,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"BLOCK_FIELD"
+]
+},
+{
+"name": "block_bottom_high",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 5,
+"z": 5,
+"w": 2,
+"d": 2,
+"top": 1,
+"bottom": 0.98,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"BLOCK_FIELD"
+]
+},
+{
+"name": "block_color_bad",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 5,
+"z": 5,
+"w": 2,
+"d": 2,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+2,
+300
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"BLOCK_FIELD"
+]
+},
+{
+"name": "block_color_len",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 5,
+"z": 5,
+"w": 2,
+"d": 2,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+2
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"BLOCK_FIELD"
+]
+},
+{
+"name": "block_solid_missing",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 5,
+"z": 5,
+"w": 2,
+"d": 2,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+]
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"BLOCK_FIELD"
+]
+},
+{
+"name": "block_off_floor",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 12.5,
+"z": 0,
+"w": 2,
+"d": 2,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"BLOCK_RANGE"
+]
+},
+{
+"name": "block_straddles_edge_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 11.5,
+"z": 5,
+"w": 4,
+"d": 2,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "tree_off_floor",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [
+{
+"x": 0,
+"z": 10.5
+}
+],
+"coins": []
+},
+"codes": [
+"TREE_RANGE"
+]
+},
+{
+"name": "coin_off_floor",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": [
+{
+"x": -12.5,
+"z": 0,
+"y": 0
+}
+]
+},
+"codes": [
+"COIN_RANGE"
+]
+},
+{
+"name": "coin_too_high",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": [
+{
+"x": 3,
+"z": 3,
+"y": 8.5
+}
+]
+},
+"codes": [
+"COIN_FIELD"
+]
+},
+{
+"name": "coin_negative",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": [
+{
+"x": 3,
+"z": 3,
+"y": -0.5
+}
+]
+},
+"codes": [
+"COIN_FIELD"
+]
+},
+{
+"name": "solids_59_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": -11.5,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -11.12,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -10.74,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -10.36,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -9.98,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -9.6,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -9.22,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -8.84,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -8.46,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -8.08,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -7.7,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -7.32,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -6.94,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -6.56,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -6.18,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -5.8,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -5.42,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -5.04,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -4.66,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -4.28,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -3.9,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -3.52,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -3.14,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -2.76,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -2.38,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -2.0,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -1.62,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -1.24,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -0.86,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -0.48,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -0.1,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 0.28,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 0.66,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 1.04,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 1.42,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 1.8,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 2.18,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 2.56,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 2.94,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 3.32,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 3.7,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 4.08,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 4.46,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 4.84,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 5.22,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 5.6,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 5.98,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 6.36,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 6.74,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 7.12,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 7.5,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 7.88,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 8.26,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 8.64,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 9.02,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 9.4,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 9.78,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 10.16,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 10.54,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "solids_60",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": -11.5,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -11.12,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -10.74,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -10.36,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -9.98,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -9.6,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -9.22,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -8.84,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -8.46,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -8.08,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -7.7,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -7.32,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -6.94,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -6.56,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -6.18,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -5.8,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -5.42,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -5.04,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -4.66,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -4.28,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -3.9,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -3.52,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -3.14,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -2.76,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -2.38,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -2.0,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -1.62,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -1.24,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -0.86,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -0.48,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -0.1,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 0.28,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 0.66,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 1.04,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 1.42,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 1.8,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 2.18,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 2.56,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 2.94,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 3.32,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 3.7,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 4.08,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 4.46,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 4.84,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 5.22,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 5.6,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 5.98,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 6.36,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 6.74,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 7.12,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 7.5,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 7.88,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 8.26,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 8.64,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 9.02,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 9.4,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 9.78,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 10.16,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 10.54,
+"z": 8.0,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 10.92,
+"z": 8.6,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"COUNT_SOLID"
+]
+},
+{
+"name": "solids_count_trees",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": -11.5,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -11.1,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -10.7,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -10.3,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -9.9,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -9.5,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -9.1,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -8.7,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -8.3,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -7.9,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -7.5,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -7.1,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -6.699999999999999,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -6.3,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -5.8999999999999995,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -5.5,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -5.1,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -4.699999999999999,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -4.3,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -3.8999999999999995,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -3.5,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -3.0999999999999996,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -2.6999999999999993,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -2.299999999999999,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -1.8999999999999986,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -1.5,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -1.0999999999999996,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -0.6999999999999993,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": -0.29999999999999893,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 0.10000000000000142,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 0.5,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 0.9000000000000004,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 1.3000000000000007,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 1.700000000000001,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 2.1000000000000014,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 2.5,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 2.9000000000000004,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 3.3000000000000007,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 3.700000000000001,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 4.100000000000001,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 4.5,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 4.900000000000002,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 5.300000000000001,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 5.699999999999999,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 6.100000000000001,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 6.5,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 6.900000000000002,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 7.300000000000001,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 7.700000000000003,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+},
+{
+"x": 8.100000000000001,
+"z": 8,
+"w": 0.3,
+"d": 0.3,
+"top": 1,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [
+{
+"x": -11,
+"z": -8
+},
+{
+"x": -10,
+"z": -8
+},
+{
+"x": -9,
+"z": -8
+},
+{
+"x": -8,
+"z": -8
+},
+{
+"x": -7,
+"z": -8
+},
+{
+"x": -6,
+"z": -8
+},
+{
+"x": -5,
+"z": -8
+},
+{
+"x": -4,
+"z": -8
+},
+{
+"x": -3,
+"z": -8
+},
+{
+"x": -2,
+"z": -8
+}
+],
+"coins": []
+},
+"codes": [
+"COUNT_SOLID"
+]
+},
+{
+"name": "decor_64_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": -11.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -11.2,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -10.9,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -10.6,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -10.3,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -10.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -9.7,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -9.4,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -9.1,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -8.8,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -8.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -8.2,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -7.9,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -7.6,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -7.3,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -7.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -6.7,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -6.4,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -6.1000000000000005,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -5.8,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -5.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -5.2,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -4.9,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -4.6000000000000005,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -4.300000000000001,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -4.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -3.7,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -3.4000000000000004,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -3.0999999999999996,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -2.8000000000000007,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -2.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -2.200000000000001,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -1.9000000000000004,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -1.5999999999999996,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -1.3000000000000007,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -1.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -0.7000000000000011,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -0.40000000000000036,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -0.09999999999999964,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 0.1999999999999993,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 0.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 0.7999999999999989,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 1.0999999999999996,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 1.4000000000000004,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 1.6999999999999993,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 2.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 2.299999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 2.5999999999999996,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 2.8999999999999986,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 3.1999999999999993,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 3.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 3.799999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 4.1,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 4.399999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 4.699999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 5.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 5.300000000000001,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 5.599999999999998,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 5.899999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 6.199999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 6.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 6.800000000000001,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 7.099999999999998,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 7.399999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "decor_65",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": -11.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -11.2,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -10.9,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -10.6,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -10.3,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -10.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -9.7,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -9.4,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -9.1,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -8.8,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -8.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -8.2,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -7.9,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -7.6,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -7.3,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -7.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -6.7,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -6.4,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -6.1000000000000005,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -5.8,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -5.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -5.2,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -4.9,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -4.6000000000000005,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -4.300000000000001,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -4.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -3.7,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -3.4000000000000004,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -3.0999999999999996,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -2.8000000000000007,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -2.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -2.200000000000001,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -1.9000000000000004,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -1.5999999999999996,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -1.3000000000000007,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -1.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -0.7000000000000011,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -0.40000000000000036,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -0.09999999999999964,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 0.1999999999999993,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 0.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 0.7999999999999989,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 1.0999999999999996,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 1.4000000000000004,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 1.6999999999999993,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 2.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 2.299999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 2.5999999999999996,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 2.8999999999999986,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 3.1999999999999993,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 3.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 3.799999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 4.1,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 4.399999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 4.699999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 5.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 5.300000000000001,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 5.599999999999998,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 5.899999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 6.199999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 6.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 6.800000000000001,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 7.099999999999998,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 7.399999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": 7.699999999999999,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"COUNT_DECO"
+]
+},
+{
+"name": "trees_24_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [
+{
+"x": -11,
+"z": -8
+},
+{
+"x": -9,
+"z": -8
+},
+{
+"x": -7,
+"z": -8
+},
+{
+"x": -5,
+"z": -8
+},
+{
+"x": -3,
+"z": -8
+},
+{
+"x": -1,
+"z": -8
+},
+{
+"x": 1,
+"z": -8
+},
+{
+"x": 3,
+"z": -8
+},
+{
+"x": 5,
+"z": -8
+},
+{
+"x": 7,
+"z": -8
+},
+{
+"x": 9,
+"z": -8
+},
+{
+"x": 11,
+"z": -8
+},
+{
+"x": -11,
+"z": -4
+},
+{
+"x": -9,
+"z": -4
+},
+{
+"x": -7,
+"z": -4
+},
+{
+"x": -5,
+"z": -4
+},
+{
+"x": -3,
+"z": -4
+},
+{
+"x": -1,
+"z": -4
+},
+{
+"x": 1,
+"z": -4
+},
+{
+"x": 3,
+"z": -4
+},
+{
+"x": 5,
+"z": -4
+},
+{
+"x": 7,
+"z": -4
+},
+{
+"x": 9,
+"z": -4
+},
+{
+"x": 11,
+"z": -4
+}
+],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "trees_25",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [
+{
+"x": -11.0,
+"z": -8
+},
+{
+"x": -9.2,
+"z": -8
+},
+{
+"x": -7.4,
+"z": -8
+},
+{
+"x": -5.6,
+"z": -8
+},
+{
+"x": -3.8,
+"z": -8
+},
+{
+"x": -2.0,
+"z": -8
+},
+{
+"x": -0.1999999999999993,
+"z": -8
+},
+{
+"x": 1.5999999999999996,
+"z": -8
+},
+{
+"x": 3.4000000000000004,
+"z": -8
+},
+{
+"x": 5.199999999999999,
+"z": -8
+},
+{
+"x": 7.0,
+"z": -8
+},
+{
+"x": 8.8,
+"z": -8
+},
+{
+"x": 10.600000000000001,
+"z": -8
+},
+{
+"x": -11.0,
+"z": -4
+},
+{
+"x": -9.2,
+"z": -4
+},
+{
+"x": -7.4,
+"z": -4
+},
+{
+"x": -5.6,
+"z": -4
+},
+{
+"x": -3.8,
+"z": -4
+},
+{
+"x": -2.0,
+"z": -4
+},
+{
+"x": -0.1999999999999993,
+"z": -4
+},
+{
+"x": 1.5999999999999996,
+"z": -4
+},
+{
+"x": 3.4000000000000004,
+"z": -4
+},
+{
+"x": 5.199999999999999,
+"z": -4
+},
+{
+"x": 7.0,
+"z": -4
+},
+{
+"x": 8.8,
+"z": -4
+}
+],
+"coins": []
+},
+"codes": [
+"COUNT_TREES"
+]
+},
+{
+"name": "trees_deco_overflow",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": -10.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -9.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -9.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -8.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -8.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -7.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -7.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -6.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -6.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -5.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -5.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -4.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -4.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -3.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -3.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -2.5,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+},
+{
+"x": -2.0,
+"z": 8,
+"w": 0.25,
+"d": 0.25,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+1,
+1
+],
+"solid": false
+}
+],
+"trees": [
+{
+"x": -11,
+"z": -8
+},
+{
+"x": -9,
+"z": -8
+},
+{
+"x": -7,
+"z": -8
+},
+{
+"x": -5,
+"z": -8
+},
+{
+"x": -3,
+"z": -8
+},
+{
+"x": -1,
+"z": -8
+},
+{
+"x": 1,
+"z": -8
+},
+{
+"x": 3,
+"z": -8
+},
+{
+"x": 5,
+"z": -8
+},
+{
+"x": 7,
+"z": -8
+},
+{
+"x": 9,
+"z": -8
+},
+{
+"x": 11,
+"z": -8
+},
+{
+"x": -11,
+"z": -4
+},
+{
+"x": -9,
+"z": -4
+},
+{
+"x": -7,
+"z": -4
+},
+{
+"x": -5,
+"z": -4
+},
+{
+"x": -3,
+"z": -4
+},
+{
+"x": -1,
+"z": -4
+},
+{
+"x": 1,
+"z": -4
+},
+{
+"x": 3,
+"z": -4
+},
+{
+"x": 5,
+"z": -4
+},
+{
+"x": 7,
+"z": -4
+},
+{
+"x": 9,
+"z": -4
+},
+{
+"x": 11,
+"z": -4
+}
+],
+"coins": []
+},
+"codes": [
+"COUNT_DECO"
+]
+},
+{
+"name": "coins_40_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": [
+{
+"x": -9.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -8.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -8.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -7.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -7.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -6.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -6.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -5.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -5.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -4.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -4.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -3.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -3.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -2.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -2.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -1.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -1.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -0.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 0.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 0.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 1.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 1.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 2.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 2.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 3.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 3.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 4.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 4.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 5.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 5.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 6.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 6.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 7.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 7.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 8.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 8.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 9.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 9.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 10.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 10.5,
+"z": 5,
+"y": 0
+}
+]
+},
+"codes": []
+},
+{
+"name": "coins_41",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [],
+"coins": [
+{
+"x": -9.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -8.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -8.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -7.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -7.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -6.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -6.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -5.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -5.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -4.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -4.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -3.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -3.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -2.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -2.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -1.5,
+"z": 5,
+"y": 0
+},
+{
+"x": -1.0,
+"z": 5,
+"y": 0
+},
+{
+"x": -0.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 0.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 0.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 1.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 1.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 2.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 2.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 3.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 3.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 4.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 4.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 5.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 5.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 6.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 6.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 7.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 7.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 8.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 8.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 9.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 9.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 10.0,
+"z": 5,
+"y": 0
+},
+{
+"x": 10.5,
+"z": 5,
+"y": 0
+},
+{
+"x": 11.0,
+"z": 5,
+"y": 0
+}
+]
+},
+"codes": [
+"COUNT_COINS"
+]
+},
+{
+"name": "exit_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": {
+"x": 5,
+"z": 5
+},
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "exit_outside",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": {
+"x": 0,
+"z": 9.8
+},
+"blocks": [],
+"trees": [],
+"coins": []
+},
+"codes": [
+"EXIT_RANGE"
+]
+},
+{
+"name": "exit_in_block",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": {
+"x": 5,
+"z": 5
+},
+"blocks": [
+{
+"x": 5,
+"z": 5,
+"w": 2,
+"d": 2,
+"top": 2,
+"bottom": 0,
+"color": [
+138,
+130,
+116
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": [
+"EXIT_BLOCKED"
+]
+},
+{
+"name": "exit_in_tree",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": {
+"x": 5,
+"z": 5
+},
+"blocks": [],
+"trees": [
+{
+"x": 5.1,
+"z": 5
+}
+],
+"coins": []
+},
+"codes": [
+"EXIT_BLOCKED"
+]
+},
+{
+"name": "two_errors",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "",
+"theme": "x",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [],
+"trees": [
+{
+"x": 99,
+"z": 0
+}
+],
+"coins": []
+},
+"codes": [
+"NAME",
+"THEME",
+"TREE_RANGE"
+]
+},
+{
+"name": "block_min_size_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 5,
+"z": 5,
+"w": 0.1,
+"d": 0.1,
+"top": 1,
+"bottom": 0,
+"color": [
+1,
+2,
+3
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "slab_min_thickness_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 5,
+"z": 5,
+"w": 2,
+"d": 2,
+"top": 0.05,
+"bottom": 0,
+"color": [
+1,
+2,
+3
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": []
+},
+{
+"name": "thin_but_bottom_ok",
+"level": {
+"format": "ds-level",
+"version": 1,
+"name": "Test yard",
+"theme": "meadow",
+"size": {
+"w": 24,
+"d": 20
+},
+"spawn": {
+"x": 0,
+"z": 0,
+"yaw": 90
+},
+"exit": null,
+"blocks": [
+{
+"x": 5,
+"z": 5,
+"w": 2,
+"d": 2,
+"top": 1,
+"bottom": 0.95,
+"color": [
+1,
+2,
+3
+],
+"solid": true
+}
+],
+"trees": [],
+"coins": []
+},
+"codes": []
+}
+]
