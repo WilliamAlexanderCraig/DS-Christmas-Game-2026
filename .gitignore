@@ -23,3 +23,4 @@ data/*.s
 # fieldtest: the baked character data is a build input (regenerate with scripts/bake_character.sh)
 !fieldtest/data/*.s
 fieldtest/include/script_cfg.h
+styles/include/script_cfg.h

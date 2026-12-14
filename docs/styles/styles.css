@@ -1,0 +1,21 @@
+/* art styles gallery: same palette as the other pages */
+:root { color-scheme: dark; --bg:#0b0e12; --panel:#10151b; --line:#1f262f; --text:#e8eaed; --dim:#8b9199; --blue:#1f6feb; --blue2:#2f81f7; }
+* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif; }
+a { color:var(--blue2); }
+.top { display:flex; align-items:center; gap:14px; padding:10px 18px; border-bottom:1px solid var(--line); }
+.top h1 { font-size:18px; margin:0; } .back { color:var(--dim); text-decoration:none; }
+main { max-width:1200px; margin:0 auto; padding:18px; }
+.intro { max-width:760px; }
+.dim { color:var(--dim); font-size:14px; }
+.button { display:inline-block; padding:7px 14px; border-radius:6px; border:1px solid #2b323b; background:#1b2027; color:var(--text); text-decoration:none; margin-right:8px; }
+.button.primary { background:var(--blue); border-color:var(--blue2); color:#fff; font-weight:600; }
+.grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(520px,1fr)); gap:18px; margin-top:12px; }
+.card { background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:14px 16px 8px; }
+.card h2 { font-size:17px; margin:0 0 10px; }
+.num { display:inline-block; min-width:24px; text-align:center; background:var(--blue); border-radius:5px; margin-right:6px; }
+.shots { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.shots figure { margin:0; } .shots img { width:100%; height:auto; display:block; border-radius:6px; image-rendering:pixelated; border:1px solid #000; }
+.shots figcaption { color:var(--dim); font-size:12px; margin-top:2px; }
+.card p { margin:8px 0; }
+@media (max-width:600px) { .grid { grid-template-columns:1fr; } }
