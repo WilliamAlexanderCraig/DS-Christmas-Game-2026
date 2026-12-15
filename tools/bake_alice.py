@@ -325,6 +325,7 @@ def main():
     ap.add_argument("--tex", default="direct", choices=["direct", "pal16"])
     ap.add_argument("--sheet", default="")
     ap.add_argument("--skel-height", type=float, default=2.1767)
+    ap.add_argument("--ride", default="", help="pose.json from docs/poser: baked as ONE extra frame after the clips (index = the number of clip frames)")
     args = ap.parse_args()
     name = args.name
 
@@ -372,7 +373,15 @@ def main():
             hands.append(np.concatenate([axes.T.reshape(-1), hp]))
         if cname in ("WALK", "RUN"):
             gaitinfo[cname] = gait(H, donor, tracks, dur, scale)
-    frames = np.array(frames)                                   # [95, nv, 3]
+    ride_frame = -1
+    if args.ride:                                               # the rider's pose, from the web pose editor
+        rp = json.load(open(args.ride))
+        D, tn = apply_pose(H, rp)
+        ride_frame = len(frames)
+        frames.append((H.skin(D, tn)[first] - cx) * scale)
+        hands.append(hands[clip_table[1][1]])                    # no hand matrix is needed for it (the rider holds nothing): idle's
+        print(f"ride pose '{rp.get('name')}' baked as frame {ride_frame}; rider offset {rp.get('rider')}")
+    frames = np.array(frames)                                   # [95 (+1), nv, 3]
     hands = np.array(hands)
     print(f"{len(frames)} frames; clip table {[(c[0], c[1], c[2]) for c in clip_table]}")
     for k, (strides, contact) in gaitinfo.items():
@@ -434,6 +443,10 @@ def main():
         f.write(f"#ifndef {name.upper()}_DS_H\n#define {name.upper()}_DS_H\n#include <nds.h>\n")
         f.write(f"#define {name.upper()}_PAL16 {1 if args.tex == 'pal16' else 0}\n")
         f.write(f"#define {name.upper()}_PARTS {len(parts)}\n")
+        if ride_frame >= 0:
+            r = rp.get("rider", [0, 0.3, -0.12])
+            f.write(f"#define {name.upper()}_RIDE_FRAME {ride_frame}   /* the riding pose: one frame after the clips, from {os.path.basename(args.ride)} */\n")
+            f.write(f"#define {name.upper()}_RIDE_X {r[0]:.4f}f\n#define {name.upper()}_RIDE_Y {r[1]:.4f}f\n#define {name.upper()}_RIDE_Z {r[2]:.4f}f   /* where she sits, bike frame, game units */\n")
         f.write(f"#define {name.upper()}_STRIDE_K {meta['k']:.5f}f   /* walk/run stride vs the skeleton's: foot travel scales with leg reach x model scale */\n")
         f.write(f"extern const int {name}_NVERT, {name}_NFRAME;\nextern const s16 {name}_frames[][{nv}][3];\n")
         f.write(f"extern const s16 {name}_hand[][12];\nextern const u8 {name}_mask[];\n")

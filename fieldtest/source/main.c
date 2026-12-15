@@ -2332,18 +2332,24 @@ static void drawBikeParked(void) {
     glPopMatrix(1);
 }
 
-/* ridden: the bike leans into the corner and the rider sits on it. PLACEHOLDER POSE: the crouch at the start of the jump clip,
-   which bends the knees and drops the hips about as far as a seat does; the real riding pose (hands on the bars, feet on the pegs)
-   is the next task. `m` is the pose to draw, `pal` the palette the rider is drawn in. */
+/* ridden: the bike leans into the corner and the rider sits on it. Alice has her own riding pose (ALICE_RIDE_FRAME: one baked frame
+   made in the web pose editor, docs/poser, and where she sits on the bike, ALICE_RIDE_X/Y/Z); the skeleton, if it is built back in as the
+   player, keeps a placeholder: the crouch at the start of the jump clip. `pal` is the palette the rider is drawn in (-1 = the local player's). */
 static void drawRiderOn(float x, float y, float z, int yaw, int lean, int pal) {
     SkelMix rm; rm.n = 1;
+#ifdef PLAYER_ALICE
+    rm.p[0] = (SkelPose){ ALICE_RIDE_FRAME, ALICE_RIDE_FRAME, 0, 4096 };
+    const float sx = ALICE_RIDE_X, sy = ALICE_RIDE_Y, sz = ALICE_RIDE_Z;
+#else
     skelClipPose(&rm.p[0], SKEL_CLIP_JUMPSTART, 0.0f, 4096);
+    const float sx = 0.0f, sy = BIKE_RIDER_Y, sz = BIKE_RIDER_Z;
+#endif
     glPushMatrix();
     glTranslatef(x, y, z);
     glRotateYi((8192 - yaw) & 32767);
     glRotateZi(lean);                                   /* about the heading: the whole bike and rider roll together */
     bikeDraw();
-    glTranslatef(0.0f, BIKE_RIDER_Y, BIKE_RIDER_Z);
+    glTranslatef(sx, sy, sz);
     glScalef(SKEL_SCALE, SKEL_SCALE, SKEL_SCALE);
     if (pal < 0) skelDrawMix(&rm, 256, 256, 256);
     else         skelDrawPlayerAs(&rm, 256, 256, 256, pal, NULL, 0, 0, NULL);

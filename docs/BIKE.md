@@ -17,7 +17,7 @@ walking scheme's left/right camera orbit is off while riding. X (attack) is off 
 * Leaning: the bike and rider roll about the heading by up to 26 degrees, proportional to steering x speed.
 * Co-op: the bike is NOT shared yet. `NET_F_RIDE` tells the other console to draw you as a rider on a bike, but each console has its
   own parked bike (host-authoritative parked-bike state is the next step).
-* Rider pose: **placeholder**, the crouch at the start of the jump clip. The real riding pose is the next task.
+* Rider pose: made in the web pose editor (`/poser/`, `docs/POSER.md`), saved as `fieldtest/poses/ride.json` and baked as ONE extra frame (`ALICE_RIDE_FRAME`, index 95, after the 95 clip frames) by `scripts/bake_alice.sh`. `drawRiderOn()` draws it at `ALICE_RIDE_X/Y/Z` on the bike. The skeleton build (`-DPLAYER_SKELETON`) keeps the jump-crouch placeholder. To change the pose: re-pose in the editor, replace `ride.json`, run `scripts/bake_alice.sh`, rebuild.
 
 Data: `tools/bake_bike.py` -> `bike_data.c/.h` (600 triangles, 128x128 texture quantised to 256 colours = 16 KB + palette,
 positions s16 4.12, UVs as texels x 16). Draw: `bike.c`. Tuning: `BIKE_*` at the top of `main.c`. Test hooks:

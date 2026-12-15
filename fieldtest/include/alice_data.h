@@ -3,6 +3,10 @@
 #include <nds.h>
 #define ALICE_PAL16 1
 #define ALICE_PARTS 3
+#define ALICE_RIDE_FRAME 95   /* the riding pose: one frame after the clips, from ride.json */
+#define ALICE_RIDE_X 0.0000f
+#define ALICE_RIDE_Y 0.3000f
+#define ALICE_RIDE_Z -0.2800f   /* where she sits, bike frame, game units */
 #define ALICE_STRIDE_K 1.69415f   /* walk/run stride vs the skeleton's: foot travel scales with leg reach x model scale */
 extern const int alice_NVERT, alice_NFRAME;
 extern const s16 alice_frames[][195][3];
