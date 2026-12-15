@@ -399,8 +399,6 @@ stays the skeleton. Build with `-DPLAYER_SKELETON` to get the skeleton back as t
   in direct colour. The palette is a weighted k-means (count^0.5) because median cut drops the 12 blue eye texels. The meadow
   total is 252 KB of 256 (HUD "tex"). Texture coordinates are TEXELS x 16; triangles go out in batches of 48 (geometry FIFO).
 * **Guest.** The same mesh with a teal colour multiplier (`usePalette == 2`).
-* **Holding things.** Alice's fist sits a little outside her hand-slot (measured from the baked hand vertices over the clips:
-  about (0.01, 0.03, 0.07) in the slot's axes), so `FIST_*` in `main.c` is that point and the crate / stone centre is placed from it
-  (`HELD_OFF_*` = fist + (0, 0.07 forward, 0.15 inward): the fist is buried ~0.05 into the crate's side face at mid-height).
-  The sword's origin goes to the fist with the grip's middle on it (`glTranslatef(0, 0.10, 0)` in sword units) and the blade is lifted
-  up-and-forward with `SWORD_HAND_RZ` (-6000, about 33 degrees). Test scaffolds: `SCRIPT_HOLD`, `SCRIPT_HOLD_SWORD`, `SCRIPT_HOLD_STONE`.
+* **Holding things.** Tried moving the crate/stone/sword onto Alice's measured fist and lifting the sword blade; it looked too upright and
+  followed the hand worse than the original skeleton-tuned offsets, so those stay (`HELD_OFF_*`, `SWORD_HAND_RX` in `main.c`).
+  Test scaffolds: `SCRIPT_HOLD`, `SCRIPT_HOLD_SWORD`, `SCRIPT_HOLD_STONE`.

@@ -66,25 +66,10 @@
 #define INTERACT_R   0.95f     /* shared by the prompt and the action */
 /* where the crate's centre sits in the HAND's own axes (model units; the crate
    is 0.4 across, so half = 0.2). frame-0 axes: x = up/back, y = forward,
-   z = outward. Inward by ~half a crate puts the glove on the crate's side face.
-   The skeleton's glove is small and the slot sits in it; Alice's fist is a little OUTSIDE its slot (measured from the baked
-   hand vertices over the clips: centre about (0.01, 0.03, 0.07) in slot axes), so Alice's offsets are expressed from
-   that fist, burying it ~0.05 into the crate's side face: FIST_* is where the fist is, HELD_OFF_* where the crate's centre is. */
-#ifdef PLAYER_ALICE
-#define FIST_X      ( 0.01f)
-#define FIST_Y      ( 0.03f)
-#define FIST_Z      ( 0.07f)
-#define HELD_OFF_X  (FIST_X)
-#define HELD_OFF_Y  (FIST_Y + 0.07f)
-#define HELD_OFF_Z  (FIST_Z - 0.15f)
-#else
-#define FIST_X      (-0.10f)
-#define FIST_Y      ( 0.14f)
-#define FIST_Z      (-0.19f)
+   z = outward. Inward by ~half a crate puts the glove on the crate's side face. */
 #define HELD_OFF_X  (-0.10f)
 #define HELD_OFF_Y  ( 0.14f)
 #define HELD_OFF_Z  (-0.19f)
-#endif
 #define ITEM_HALF    0.16f     /* half the crate's size, for resting on ground */
 
 /* ---- world -------------------------------------------------------------------
@@ -1608,28 +1593,12 @@ static void drawCharacter(float x, float y, float z, int yaw, const SkelMix *mix
         skelHandMix(mix, &hm);
         glPushMatrix();
         glMultMatrix4x3(&hm);
-#ifdef PLAYER_ALICE
-        /* the fist holds the middle of the grip (the sword's local y = -0.10): move the origin there, and lift the blade up and
-           forward in the hand's x-y plane (x = up in the idle pose, y = forward) */
-#ifndef SWORD_HAND_RX
-#define SWORD_HAND_RX 0
-#endif
-#ifndef SWORD_HAND_RZ
-#define SWORD_HAND_RZ (-6000)
-#endif
-        glTranslatef(FIST_X, FIST_Y, FIST_Z);
-        glRotateZi(SWORD_HAND_RZ);
-        glRotateXi(SWORD_HAND_RX);
-        glScalef(1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE);
-        glTranslatef(0.0f, 0.10f, 0.0f);
-#else
         glTranslatef(HELD_OFF_X, HELD_OFF_Y + 0.02f, HELD_OFF_Z);
 #ifndef SWORD_HAND_RX
 #define SWORD_HAND_RX (-2500)                   /* the blade hangs along the arm, tip toward the ground; the swing lifts it */
 #endif
         glRotateXi(SWORD_HAND_RX);
         glScalef(1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE);
-#endif
         drawSwordMesh();
         glPopMatrix(1);
     }
