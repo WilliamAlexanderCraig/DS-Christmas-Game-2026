@@ -191,8 +191,9 @@ def main():
     ap.add_argument("--tex", type=int, default=128)
     ap.add_argument("--tol", type=int, default=28, help="a triangle is DETAIL when 90%% of its area strays this far from its median colour")
     ap.add_argument("--maxpal", type=int, default=32)
-    ap.add_argument("--detail-min", type=int, default=1024, help="highest detail density to try, texels per UV unit")
+    ap.add_argument("--detail-min", type=int, default=0, help="highest detail density to try, texels per UV unit (0 = 16x the atlas width)")
     ap.add_argument("--report", action="store_true")
+    ap.add_argument("--debug-tri", type=int, default=-1)
     ap.add_argument("--render", default="", help="write a before/after render here (PNG)")
     ap.add_argument("--keep", default="", help="JSON list of [u0,v0,u1,v1] atlas rectangles to keep as texture; everything else becomes one palette colour")
     args = ap.parse_args()
@@ -239,6 +240,7 @@ def main():
         keep = np.array(json.load(open(args.keep)), np.float32).reshape(-1, 4)
         print(f"keep regions: {len(keep)}")
     scattered = 0
+    flat_degenerate = 0
     for t in range(len(idx)):
         c = C.sample_colours(src, uv[idx[t]], n=7).astype(np.float32)
         med = np.median(c, 0)
@@ -246,7 +248,12 @@ def main():
         # a triangle whose UV corners are scattered across the atlas cannot be rasterised as one island (the per-corner
         # UV transfer leaves a few seam triangles like that): give it one flat colour instead of a broken island
         span = float((uv[idx[t]].max(0) - uv[idx[t]].min(0)).max())
-        if keep is not None:
+        uvt = uv[idx[t]]
+        area = abs((uvt[1, 0] - uvt[0, 0]) * (uvt[2, 1] - uvt[0, 1]) - (uvt[2, 0] - uvt[0, 0]) * (uvt[1, 1] - uvt[0, 1])) * 0.5
+        if area < 1e-7:
+            flat_degenerate += 1                                    # no UV area to texture: one colour is all it can be
+            detail[t] = False
+        elif keep is not None:
             bary = np.array([[i / 4, j / 4, 1 - i / 4 - j / 4] for i in range(5) for j in range(5 - i)], np.float32)
             q = bary @ uv[idx[t]]
             inside = ((q[:, None, 0] >= keep[None, :, 0]) & (q[:, None, 0] <= keep[None, :, 2]) &
@@ -258,7 +265,7 @@ def main():
         else:
             detail[t] = spread > args.tol
         flat_col[t] = med
-    print(f"  {scattered} triangles have scattered UVs (flat-coloured)")
+    print(f"  {scattered} triangles have scattered UVs, {flat_degenerate} have no UV area (all flat-coloured)")
     print(f"low-poly: {int((~detail).sum())} flat, {int(detail.sum())} detail of {len(idx)} triangles")
 
     # --- palette for the flat triangles
@@ -294,6 +301,7 @@ def main():
 
     # --- swatch strip at the bottom: 8x8 each, 16 per row
     T = args.tex
+    dmin = args.detail_min or T * 16
     SW = 8
     per_row = T // SW
     pal_rows = (len(pal) + per_row - 1) // per_row
@@ -302,7 +310,7 @@ def main():
 
     # --- search the highest density that fits
     best = None
-    s = args.detail_min
+    s = dmin
     while s >= 24:
         masks, bufs, los, sizes = [], [], [], []
         for isl in islands:
@@ -369,6 +377,18 @@ def main():
             x, y = place[k]; lo = los[k]
             uv2[n] = ((uv[src_v[n]] - lo) * s + np.array([x, y])) / T + 0.5 / T
     print(f"vertices: {len(pos)} -> {len(src_v)} (UV splits)")
+
+    if args.debug_tri >= 0:
+        t = args.debug_tri
+        k = int(tri_isl[t])
+        print(f"debug tri {t}: detail={bool(detail[t])} island={k}")
+        if k >= 0:
+            print(f"  place={place[k]} los={np.round(los[k], 5)} s={s} mask shape={masks[k].shape} px={int(masks[k].sum())}")
+            x, y = place[k]; hh, ww = masks[k].shape
+            box = atlas[y:y + hh, x:x + ww]
+            print("  atlas box mean:", np.round(box[masks[k]].mean(0), 0).tolist())
+            print("  source at old uvs:", C.sample_colours(src, uv[idx[t]], n=3).mean(0).round(0).tolist())
+            print("  new uv texels:", np.round(uv2[new_idx[t]] * T, 1).tolist())
 
     atlas_img = Image.fromarray(np.clip(atlas, 0, 255).astype(np.uint8))
     img_path = "/tmp/pack_atlas_tex.png"
