@@ -335,11 +335,12 @@ static void testSceneRidesInState(Sim *s) {
 }
 
 static void testAuxPacking(void) {
-    for (int scene = 0; scene < 2; scene++) for (int air = 0; air < 4; air++) for (int at = 0; at < 31; at += 5) for (int sw = 0; sw <= 41; sw += 4) {
+    for (int scene = 0; scene < 8; scene++) for (int air = 0; air < 4; air++) for (int at = 0; at < 31; at += 5) for (int sw = 0; sw <= 41; sw += 4) {
         uint16_t a = NET_AUX(scene, air, at, sw);
         CHECK(NET_AUX_SCENE(a) == scene && NET_AUX_AIR(a) == air && NET_AUX_AIRT(a) == at && NET_AUX_SWING(a) == sw,
               "aux %04X: scene %d/%d air %d/%d airT %d/%d swing %d/%d", a, NET_AUX_SCENE(a), scene, NET_AUX_AIR(a), air, NET_AUX_AIRT(a), at, NET_AUX_SWING(a), sw);
     }
+    CHECK(NET_AUX_SCENE(NET_AUX(4, 0, 0, 0)) == 4, "scene 4 does not round-trip (aux %04X)", NET_AUX(4, 0, 0, 0));
 }
 
 static void testUrgentState(Sim *s) {

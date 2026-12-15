@@ -209,7 +209,7 @@ int netPoll(Net *n, uint32_t nowMs) {
 /* what makes a STATE urgent: any flag, the jump layer's state, whether a swing is running, the scene */
 static uint32_t netAnimKey(const NetPkt *p) {
     return (uint32_t)p->flags | ((uint32_t)NET_AUX_AIR(p->aux) << 8) | ((NET_AUX_SWING(p->aux) != 0) << 10) | ((uint32_t)NET_AUX_SCENE(p->aux) << 11)
-         | ((uint32_t)(NET_AUX_AIR(p->aux) == 1 && NET_AUX_AIRT(p->aux) <= 1) << 13);   /* a take-off that has just (re)started: a double jump */
+         | ((uint32_t)(NET_AUX_AIR(p->aux) == 1 && NET_AUX_AIRT(p->aux) <= 1) << 14);   /* a take-off that has just (re)started: a double jump */
 }
 
 int netPump(Net *n, uint32_t nowMs) {

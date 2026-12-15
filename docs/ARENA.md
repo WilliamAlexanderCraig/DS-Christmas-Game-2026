@@ -21,8 +21,10 @@ glowing slab, two cover walls, braziers in the corners. All boxes: no texture of
 * HUD: hearts and `foes N` on the top row.
 
 ## Cost (measured in melonDS, all 14 awake and around the player)
-A full skeleton is ~2.2 ms of CPU and ~265 polygons, so only the 3 nearest (2 on the bike) are drawn as the real model; the rest are a
-five-block husk (legs swing while it walks). Worst frame 11.9 ms of 16.7, 1108 / 2048 polygons; on the bike 10.0 ms and 807.
+A full skeleton is ~2.2 ms of CPU and ~265 polygons, so only the 5 nearest (4 on the bike) are drawn as the real model; the rest are a
+five-block husk (legs swing while it walks). Worst frame 15.5 ms of 16.7, 1654 / 2048 polygons; on the bike (4 full) 15.3 ms and 1635. Fewer is cheaper: 4 walking = 13.7 ms / 1377; 3 on the bike = 13.4 ms / 1366; 5 on the bike (17.0 ms, 1912 polys) does not fit. `GR_FULL` / `GR_FULL_RIDE` in main.c.
+Measured with 5 full: 15.5 ms / 1654 polys walking, 17.0 ms / 1912 polys on the bike (over budget, frames would drop), so 5 does not fit;
+4 on the bike is 15.1 ms. Change `GR_FULL` / `GR_FULL_RIDE` in source/main.c to move the limit.
 
 ## Not done
 * Co-op: each console runs its own horde (the other player is drawn, nothing here is sent). Syncing 14 skeletons needs a bigger packet.

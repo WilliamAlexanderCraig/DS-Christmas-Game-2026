@@ -113,6 +113,7 @@ enum {
     BX_HILL1, BX_HILL2, BX_HILL3, BX_HILL4,                    /* a terraced hill, each tier 0.7 high (one jump) */
     BX_ARCH_L, BX_ARCH_R, BX_ARCH_TOP, BX_ARCH_WL, BX_ARCH_WR,   /* the stone gateway to the snow yard */
     BX_ARENA_L, BX_ARENA_R, BX_ARENA_TOP,                     /* the dark gateway to the arena (north of the start) */
+    BX_TOWER_L, BX_TOWER_R, BX_TOWER_TOP,                     /* the pale blue gateway to the tower (south-west) */
     BX_MANTLE, BX_MANTLE_CAP,                                 /* the stone mantle by the door, and its slab */
     BX_ROCK0,
     BX_TREE0 = BX_ROCK0 + NROCK,
@@ -149,6 +150,8 @@ static int   doorEverOpened;
 #define PLAT_SWING   0.6f
 
 #define ARENA_GATE_Z (-9.0f)
+#define TOWER_GATE_X (-3.0f)
+#define TOWER_GATE_Z 13.0f
 static Box boxesA[BX_COUNT] = {                  /* scene A (the meadow) */
     /* ground */
     [BX_GROUND]   = { -10.25f, 0.0f, 31.5f, 36.0f, 0.0f, 0.5f,  96, 112,  88, BF_GRASS },   /* the meadow: x -26..5.5, z -18..18 */
@@ -204,6 +207,9 @@ static Box boxesA[BX_COUNT] = {                  /* scene A (the meadow) */
     [BX_ARENA_L]   = { -0.95f, ARENA_GATE_Z, 0.6f, 0.6f, 2.6f, 2.6f,  70,  56,  88, 0 },
     [BX_ARENA_R]   = {  0.95f, ARENA_GATE_Z, 0.6f, 0.6f, 2.6f, 2.6f,  70,  56,  88, 0 },
     [BX_ARENA_TOP] = {  0.00f, ARENA_GATE_Z, 2.5f, 0.6f, 3.2f, 0.6f,  88,  70, 108, 0 },
+    [BX_TOWER_L]   = { TOWER_GATE_X - 0.95f, TOWER_GATE_Z, 0.6f, 0.6f, 2.6f, 2.6f,  56,  76,  96, 0 },
+    [BX_TOWER_R]   = { TOWER_GATE_X + 0.95f, TOWER_GATE_Z, 0.6f, 0.6f, 2.6f, 2.6f,  56,  76,  96, 0 },
+    [BX_TOWER_TOP] = { TOWER_GATE_X,         TOWER_GATE_Z, 2.5f, 0.6f, 3.2f, 0.6f,  70,  96, 120, 0 },
     /* the stone mantle by the door: a plinth and its slab. The rune stone's socket is on top */
     [BX_MANTLE]     = { MANTLE_X, MANTLE_Z, 0.95f, 0.95f, 0.72f, 0.72f, 142, 136, 124, 0 },
     [BX_MANTLE_CAP] = { MANTLE_X, MANTLE_Z, 1.15f, 1.15f, MANTLE_TOP, 0.14f, 168, 162, 150, 0 },
@@ -419,11 +425,12 @@ static int held, itemRest;
    A scene is: a solid table (boxes[]), decorative boxes, coins, a spawn point, one doorway to the other scene, and
    the textures it needs. Only ONE is resident. Walking through a doorway fades out, saves this scene's coins,
    frees ALL texture memory (glResetTextures), builds the other scene and uploads only its textures. */
-enum { SC_MEADOW, SC_SNOW, SC_LEVEL, SC_ARENA, SC_COUNT };      /* SC_LEVEL: one of the levels baked from the level files in levels/ (levels.h); curLevel says which */
+enum { SC_MEADOW, SC_SNOW, SC_LEVEL, SC_ARENA, SC_TOWER, SC_COUNT };      /* SC_LEVEL: one of the levels baked from the level files in levels/ (levels.h); curLevel says which */
 static int curLevel;
 static int levelCoinsTotal;                       /* coins this level started with: the tally when you reach its exit */
 static char levelMsg[40];                         /* shown in the meadow after leaving a level by its exit */
 static int scene = SC_MEADOW;
+static int towerDone;                            /* tower_scene.inc (included below) defines it too; needed earlier by hudKey/hudPrint */
 static int sceneLive;                            /* 0 until the first loadScene(): nothing to save yet */
 static int treeBase, treeCount;                  /* this scene's tree trunks: boxes[treeBase .. treeBase+treeCount) */
 typedef struct { float x, z, hw, hd; int dest; float ax, az; int ayaw; u8 r, g, b, fx; } Portal;      /* fx: 1 = a magic one (embers rise from it) */
@@ -1597,7 +1604,13 @@ static int enemyAway;                                        /* client: the host
 #define GR_PACK    3.4f
 #define GR_REACH   1.0f
 #define GR_TURN    650
-#define GR_FULL    3                      /* a full skeleton costs ~2.2 ms of CPU (measured: 4 of them 8 ms); 2 while you ride the bike */
+#ifndef GR_FULL
+#define GR_FULL    5                      /* the nearest on screen are drawn as the full skeleton. A full one costs ~2.2 ms and ~265 polygons; measured with all 14 awake:
+                                             5 walking = 15.5 ms worst / 1654 polys, 4 = 13.7 ms / 1377. Chosen: 5 (the 16.7 ms frame is the hard limit) */
+#endif
+#ifndef GR_FULL_RIDE
+#define GR_FULL_RIDE 4                    /* the bike costs ~500 polygons and some ms: riding with 5 full = 17.0 ms / 1912 polys (too much), 4 = 15.1 ms / 1635, 3 = 13.4 ms / 1366. Chosen: 4 */
+#endif
 typedef struct { float x, z, hx, hz; int yaw, hp, state, flash, atkT, atkCool, dieT, move, idleOff, side, full; float ph; } Grunt;   /* state: 0 asleep, 1 after you, 2 falling, 3 gone */
 static Grunt gr[GR_MAX];
 static int ngr, grAlive, grBuilt;
@@ -2034,11 +2047,20 @@ static void drawGrunts(void) {
     for (int a = 0; a < nc; a++) {                                       /* nearest first (n <= 14) */
         for (int b = a + 1; b < nc; b++) if (dd[b] < dd[a]) { float t = dd[a]; dd[a] = dd[b]; dd[b] = t; int u = cand[a]; cand[a] = cand[b]; cand[b] = u; }
     }
+    /* at most nf full ones. Pass 1: a skeleton that was full keeps it while it is within rank nf+1 (hysteresis); pass 2: the nearest of
+       the others fill what is left. (A per-skeleton rank rule with nf-1 / nf+1 limits gave only nf-1 full ones in a steady state.) */
+    const int nf = riding ? GR_FULL_RIDE : GR_FULL;
+    int nfull = 0;
+    char keep[GR_MAX];
+    for (int k = 0; k < nc; k++) {
+        const Grunt *g = &gr[cand[k]];
+        keep[k] = (g->full && k <= nf && dd[k] < 11.0f * 11.0f && nfull < nf);
+        nfull += keep[k];
+    }
     for (int k = 0; k < nc; k++) {
         Grunt *g = &gr[cand[k]];
-        const int nf = riding ? GR_FULL - 1 : GR_FULL;
-        const int lim = g->full ? nf + 1 : nf - 1;                       /* hysteresis on the rank */
-        g->full = (k < lim && dd[k] < 11.0f * 11.0f);
+        if (!keep[k] && nfull < nf && dd[k] < 11.0f * 11.0f) { keep[k] = 1; nfull++; }
+        g->full = keep[k];
     }
     for (int i = 0; i < ngr; i++) if (gr[i].state != 3 && !inView(gr[i].x, gr[i].z, 0.7f)) gr[i].full = 0;
 #ifdef SCRIPT_GR_NODRAW
@@ -2848,7 +2870,7 @@ static u32 hudKey(int r) {
         return riding ? 0x80000000u | ((u32)(bp.spd * 600.0f) << 8) | (u32)(bp.boost * 100.0f) | ((u32)(bp.pitch > 0) << 20) : (u32)(uintptr_t)animName;
     case 20: return (u32)(frame >> 3);                    /* polygons: refreshed 7 times a second */
     case 21: return (u32)(frame >> 2);                    /* position: 15 times a second */
-    case 22: return (u32)goalReached | ((u32)doorEverOpened << 1) | ((u32)(everKilled || coinCount) << 2) | ((u32)scene << 3);
+    case 22: return (u32)goalReached | ((u32)doorEverOpened << 1) | ((u32)(everKilled || coinCount) << 2) | ((u32)scene << 3) | ((u32)towerDone << 12);
     case 23: return (u32)gameFps;
 #if defined(SCRIPT_FUZZ) || defined(SCRIPT_EFUZZ) || defined(SCRIPT_DEBUG_DOOR) || defined(SCRIPT_DEBUG_ENEMY) || defined(SCRIPT_DEBUG_ITEM) || defined(SCRIPT_DEBUG_TRANS)
     case 2: case 3: return (u32)(frame >> 2);
@@ -2890,7 +2912,7 @@ static void hudPrint(int r) {
 #endif
     case 13: iprintf("\x1b[13;1H\x1b[37mu%d.%d c%d.%d w%d.%d o%d.%d ", T10(profShow[PF_UPD]), T10(profShow[PF_CAM]), T10(profShow[PF_WORLD]), T10(profShow[PF_OTHER])); break;
     case 4:  iprintf("\x1b[4;19H\x1b[37mtex %3dK  ", (int)(texBytes >> 10)); break;
-    case 5:  iprintf("\x1b[5;19H\x1b[37m%s ld %3dms", scene == SC_MEADOW ? "A" : scene == SC_SNOW ? "B" : scene == SC_ARENA ? "R" : "L", (int)(loadTicks * 1000u / 32728u)); break;
+    case 5:  iprintf("\x1b[5;19H\x1b[37m%s ld %3dms", scene == SC_MEADOW ? "A" : scene == SC_SNOW ? "B" : scene == SC_ARENA ? "R" : scene == SC_TOWER ? "T" : "L", (int)(loadTicks * 1000u / 32728u)); break;
     case 24: if (riding) iprintf(bp.boostT > 0 ? "\x1b[2;19H\x1b[32m[ X ]\x1b[39m BOOST!   " : bp.boostCool > 0 ? "\x1b[2;19H\x1b[30m[ X ]\x1b[39m boost..  " : "\x1b[2;19H\x1b[35m[ X ]\x1b[39m boost    ");
              else iprintf("\x1b[2;19H\x1b[35m[ X ]\x1b[39m attack    ");
              break;
@@ -2927,7 +2949,7 @@ static void hudPrint(int r) {
         iprintf("\x1b[K");
         break;
     case 22:
-        iprintf("\x1b[22;1H\x1b[37m %-30s", scene == SC_LEVEL ? (levelDefs[curLevel].hasExit ? "obj: find the exit" : "obj: explore") : scene == SC_ARENA ? (grAlive ? "obj: defeat them all" : "obj: the hall is clear") : !inMeadow() ? "obj: the arch leads home" : goalReached ? "obj: you made it up here!"
+        iprintf("\x1b[22;1H\x1b[37m %-30s", scene == SC_LEVEL ? (levelDefs[curLevel].hasExit ? "obj: find the exit" : "obj: explore") : scene == SC_TOWER ? (towerDone ? "obj: you reached the top!" : "obj: climb to the top") : scene == SC_ARENA ? (grAlive ? "obj: defeat them all" : "obj: the hall is clear") : !inMeadow() ? "obj: the arch leads home" : goalReached ? "obj: you made it up here!"
                                 : doorEverOpened ? "obj: cross the pit, climb up"
                                 : !doorUnlocked ? "obj: set the stone in the mantle"
                                 : "obj: through the east door");
@@ -3197,7 +3219,7 @@ static const float snowCoin[][2] = {
 static int xmasTree = -1;
 static Coin savedCoins[SC_COUNT][MAX_COINS];                /* a scene's coins as you left them */
 static u8 sceneVisited[SC_COUNT];
-static float sceneSpawn[SC_COUNT][3] = { { 0.0f, 0.0f, 16384.0f }, { 0.0f, -6.2f, 8192.0f }, { 0.0f, 0.0f, 8192.0f }, { 0.0f, 10.5f, 24576.0f } };   /* x, z, yaw: 0 = +x, 8192 = +z, 16384 = -x, 24576 = -z */
+static float sceneSpawn[SC_COUNT][3] = { { 0.0f, 0.0f, 16384.0f }, { 0.0f, -6.2f, 8192.0f }, { 0.0f, 0.0f, 8192.0f }, { 0.0f, 10.5f, 24576.0f }, { 0.0f, 6.6f, 24576.0f } };   /* x, z, yaw: 0 = +x, 8192 = +z, 16384 = -x, 24576 = -z */
 
 static void addDeco(float cx, float cz, float w, float d, float top, float h, int r, int g, int b) {
     if (ndeco < MAX_DECO) deco[ndeco++] = (Box){ cx, cz, w, d, top, h, (u8)r, (u8)g, (u8)b, 0 };
@@ -3230,9 +3252,14 @@ static void buildMeadow(void) {
     addDeco( 0.95f, ARENA_GATE_Z, 0.34f, 0.34f, 3.0f, 0.4f, 255, 150, 40);
     addDeco(-0.95f, ARENA_GATE_Z, 0.18f, 0.18f, 3.3f, 0.4f, 255, 214, 90);
     addDeco( 0.95f, ARENA_GATE_Z, 0.18f, 0.18f, 3.3f, 0.4f, 255, 214, 90);
+    addDeco(TOWER_GATE_X - 0.95f, TOWER_GATE_Z, 0.34f, 0.34f, 3.0f, 0.4f, 120, 220, 255);
+    addDeco(TOWER_GATE_X + 0.95f, TOWER_GATE_Z, 0.34f, 0.34f, 3.0f, 0.4f, 120, 220, 255);
+    addDeco(TOWER_GATE_X - 0.95f, TOWER_GATE_Z, 0.18f, 0.18f, 3.3f, 0.4f, 235, 250, 255);
+    addDeco(TOWER_GATE_X + 0.95f, TOWER_GATE_Z, 0.18f, 0.18f, 3.3f, 0.4f, 235, 250, 255);
     portals[0] = (Portal){ 0.0f, 7.0f, 0.70f, 0.45f, SC_SNOW, 0.0f, -6.2f, 8192, 240, 190, 90, 0 };       /* arrive facing +z */
     portals[1] = (Portal){ 0.0f, ARENA_GATE_Z, 0.70f, 0.45f, SC_ARENA, sceneSpawn[SC_ARENA][0], sceneSpawn[SC_ARENA][1], 24576, 200, 40, 170, 1 };   /* the magic one */
-    nportal = 2;
+    portals[2] = (Portal){ TOWER_GATE_X, TOWER_GATE_Z, 0.70f, 0.45f, SC_TOWER, sceneSpawn[SC_TOWER][0], sceneSpawn[SC_TOWER][1], 24576, 60, 180, 230, 1 };   /* the tower */
+    nportal = 3;
     boundsX0 = -25.0f; boundsX1 = 14.0f; boundsZ0 = -17.0f; boundsZ1 = 17.0f;
     doorAabb();
     enemyBuildNav();
@@ -3341,6 +3368,7 @@ static void buildArena(void) {
     boundsX0 = -13.5f; boundsX1 = 13.5f; boundsZ0 = -13.5f; boundsZ1 = 13.5f;
 }
 
+#include "tower_scene.inc"
 /* A level from the editor (levels.h): a floor, four walls, the solid blocks, the trees (trunks contiguous, crowns first in the decoration
    list: drawTrees relies on both), the decorative blocks, the exit gate. The same boxes docs/editor/level-lib.mjs draws as the preview. */
 static void levelPrepare(void) {
@@ -3408,9 +3436,11 @@ static void loadScene(int id, float ax, float az, int ayaw) {
 #else
     else if (id == SC_LEVEL) { const int sn = levelDefs[curLevel].theme == 1; grassInit(sn); treeInit(sn); buildLevel(); }
     else if (id == SC_ARENA) { buildArena(); }
+    else if (id == SC_TOWER) { buildTower(); }
     else                 { grassInit(1); treeInit(1); buildSnow(); }
 #endif
-    if (id == SC_ARENA) glClearColor(9, 4, 12, 31);
+    if (id == SC_TOWER) glClearColor(6, 10, 22, 31);
+    else if (id == SC_ARENA) glClearColor(9, 4, 12, 31);
     else if (id == SC_MEADOW || (id == SC_LEVEL && levelDefs[curLevel].theme == 0)) glClearColor(20, 24, 40, 31); else glClearColor(44, 58, 90, 31);
     fxBuildAll();
     if (sceneVisited[id]) memcpy(coins, savedCoins[id], sizeof(coins));
@@ -3424,6 +3454,8 @@ static void loadScene(int id, float ax, float az, int ayaw) {
             spawnCoin(13.3f, 1.8f + COIN_H, 2.4f, 0, 0, 0, 1);
         } else if (id == SC_ARENA) {
             /* no coins lying about: they are what the skeletons drop */
+        } else if (id == SC_TOWER) {
+            towerSpawnCoins();
         } else if (id == SC_LEVEL) {
             const LevelDef *lv = &levelDefs[curLevel];
             for (int i = 0; i < lv->ncoins; i++) spawnCoin(lv->coins[i].x, lv->coins[i].y + COIN_H, lv->coins[i].z, 0, 0, 0, 1);
@@ -3434,6 +3466,7 @@ static void loadScene(int id, float ax, float az, int ayaw) {
         }
     }
     if (id == SC_ARENA) gruntsEnter();
+    if (id == SC_TOWER) towerEnter();
     spawnX = sceneSpawn[id][0]; spawnZ = sceneSpawn[id][1]; spawnYaw = (int)sceneSpawn[id][2];
     if (id == SC_MEADOW && !bikePlaced) { bikePlaceNear(-2.4f, 2.6f, 8192); bikePlaced = 1; }      /* its home: beside the start, side-on to the camera */
     px = ax; pz = az; py = 0.0f; vy = 0.0f; standBox = -1; grounded = 1; jumpsLeft = 2;
@@ -3486,6 +3519,7 @@ static int stepTransition(void) {                             /* returns 1 if th
         if (scene == SC_LEVEL) say(levelDefs[curLevel].name, 120);
         else if (scene == SC_MEADOW && levelMsg[0]) { say(levelMsg, 180); levelMsg[0] = 0; }
         else if (scene == SC_ARENA) { char t[40]; snprintf(t, sizeof t, "the arena: %d foes asleep", grAlive); say(t, 150); }
+        else if (scene == SC_TOWER) say("the tower: climb to the top", 150);
         else say(scene == SC_MEADOW ? "back in the meadow" : "the snow yard", 90);
         return 1;
     }
@@ -3758,6 +3792,7 @@ int main(void) {
             profMark(PF_EN);
         } else enemyPeer.have = 0;                                  /* away from the meadow: he re-appears where he is, not gliding */
         if (scene == SC_ARENA) gruntsUpdate();
+        if (scene == SC_TOWER) towerUpdate();
         if (pressed & KEY_B) doUse();                             /* (before the session publishes: a swing is on the air the frame it starts) */
         if (pressed & KEY_X) { if (riding) doBoost(); else doAttack(); }
         mpTick();                                                  /* the radio and the session, if any */

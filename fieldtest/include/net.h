@@ -43,10 +43,10 @@ enum {
 };
 
 /* STATE aux: which scene, and where the sender's jump layer and swing are, so the far side plays the same clips at the
-   same moment (see anim.h). */
+   same moment (see anim.h). scene uses bits 0-1 and bit 15. */
 #define NET_AUX(scene, air, airT, swingT1) \
-    ((uint16_t)((((scene) & 3)) | (((air) & 3) << 2) | (((airT) & 31) << 4) | (((swingT1) & 63) << 9)))
-#define NET_AUX_SCENE(a)  ((a) & 3)
+    ((uint16_t)((((scene) & 3)) | ((((scene) >> 2) & 1) << 15) | (((air) & 3) << 2) | (((airT) & 31) << 4) | (((swingT1) & 63) << 9)))
+#define NET_AUX_SCENE(a)  (((a) & 3) | ((((a) >> 15) & 1) << 2))
 #define NET_AUX_AIR(a)    (((a) >> 2) & 3)
 #define NET_AUX_AIRT(a)   (((a) >> 4) & 31)
 #define NET_AUX_SWING(a)  (((a) >> 9) & 63)    /* 0 = none, else frames since the swing began + 1 */
