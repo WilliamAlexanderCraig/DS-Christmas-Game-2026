@@ -22,5 +22,5 @@ mutant noGaitNudge   anim.c 's/wrapErr\(tgt - \*cur\) \* 0.25f/0.0f/'
 mutant noIdleSync    anim.c 's/err > 0.06f \|\| err < -0.06f \? err : err \* 0.2f/0.0f/'
 mutant noExtrapolate peer.c 's/if \(age > 100\) age = 100;/age = 0;/'
 mutant slowY         peer.c 's/PEER_TAU_Y_MS  35/PEER_TAU_Y_MS  400/'
-mutant noMovingFlag  net.h  's/NET_F_MOVING = 1 << 5 /NET_F_MOVING = 0 /'
+mutant noMovingFlag  net.h  's/NET_F_MOVING = 1 << 5,/NET_F_MOVING = 0,/'
 exit $bad
