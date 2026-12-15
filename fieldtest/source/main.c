@@ -100,12 +100,23 @@ enum {
     BX_HEDGE_N, BX_HEDGE_S, BX_HEDGE_W,                        /* the meadow's walls: too tall to jump */
     BX_HILL1, BX_HILL2, BX_HILL3, BX_HILL4,                    /* a terraced hill, each tier 0.7 high (one jump) */
     BX_ARCH_L, BX_ARCH_R, BX_ARCH_TOP, BX_ARCH_WL, BX_ARCH_WR,   /* the stone gateway to the snow yard */
+    BX_MANTLE, BX_MANTLE_CAP,                                 /* the stone mantle by the door, and its slab */
     BX_ROCK0,
     BX_TREE0 = BX_ROCK0 + NROCK,
     BX_COUNT = BX_TREE0 + NTREE
 };
 
 #define DOOR_X       5.0f
+/* the quest's places (also used by the meadow's static box table, so they live up here) */
+#define SWORD_X   (-4.0f)
+#define SWORD_Z   ( 1.4f)
+#define PIECE_X   (-13.4f)
+#define PIECE_Z   (-6.2f)
+#define PIECE_R     0.17f
+#define MANTLE_X   3.9f
+#define MANTLE_Z   2.4f
+#define MANTLE_TOP  0.86f
+#define MANTLE_REACH 1.6f
 #define DOOR_LEN     1.56f      /* the door leaf is hinged at one end of the gap in the fence */
 #define DOOR_THICK   0.30f
 #define DOOR_H       2.1f
@@ -175,6 +186,9 @@ static Box boxesA[BX_COUNT] = {                  /* scene A (the meadow) */
     [BX_ARCH_TOP] = {  0.00f, 7.0f, 2.4f, 0.5f, 2.9f, 0.5f, 136, 126, 112, 0 },
     [BX_ARCH_WL]  = { -2.70f, 7.0f, 3.0f, 0.5f, 2.4f, 2.4f, 138, 130, 116, 0 },
     [BX_ARCH_WR]  = {  2.70f, 7.0f, 3.0f, 0.5f, 2.4f, 2.4f, 138, 130, 116, 0 },
+    /* the stone mantle by the door: a plinth and its slab. The rune stone's socket is on top */
+    [BX_MANTLE]     = { MANTLE_X, MANTLE_Z, 0.95f, 0.95f, 0.72f, 0.72f, 142, 136, 124, 0 },
+    [BX_MANTLE_CAP] = { MANTLE_X, MANTLE_Z, 1.15f, 1.15f, MANTLE_TOP, 0.14f, 168, 162, 150, 0 },
 };
 #define MAX_BOX  64          /* the biggest solid table of any scene */
 #define MAX_DECO 64          /* ...and of decorative (non-solid) boxes */
@@ -400,6 +414,20 @@ static float spawnX, spawnZ; static int spawnYaw;
 static float boundsX0, boundsX1, boundsZ0, boundsZ1;       /* the walkable rectangle (the fuzzer drops the player in it) */
 static int itemScene = SC_MEADOW;                /* which scene the crate is in (carried = wherever you are) */
 #define itemHere()  (held || itemScene == scene)
+
+/* ---- the sword and the rune stone: the meadow's little quest -------------------------------------------
+   The sword stands in the ground near the start: B takes it and X swings it (further and harder than the punch).
+   The rune stone lies on the hill's second tier: B picks it up, and B at the stone mantle by the door sets it in
+   the socket, which unlocks the door for good. One hand at a time: the crate, the sword or the stone. */
+static int   swordState;                 /* 0 standing in the ground, 1 in the hand */
+static int   swordScene = SC_MEADOW;
+static float swx = SWORD_X, swz = SWORD_Z;
+static int   pieceState;                 /* 0 on the ground, 1 carried, 2 set in the mantle */
+static int   pieceScene = SC_MEADOW;
+static float pcx = PIECE_X, pcz = PIECE_Z, pcy = 1.4f + PIECE_R;
+static int   mantleDone, doorUnlocked;
+static int   attackIsSword;              /* the swing under way is a sword swing */
+
 #define inMeadow()  (scene == SC_MEADOW)
 static int trans, transT;                        /* 0 none, 1 fading out, 2 loading, 3 fading in */
 #define TRANS_FRAMES 14
@@ -1244,15 +1272,26 @@ static void releaseCrate(void) {
 /* What would B do right now? The on-screen prompt and the action both ask this one
    function, so they can never disagree about the radius (a prompt that promises an
    action that then does nothing was an earlier bug). The nearest thing in range wins. */
-enum { IT_NONE, IT_CRATE, IT_DOOR, IT_VILLAGER, IT_SHRINE };
+enum { IT_NONE, IT_CRATE, IT_DOOR, IT_VILLAGER, IT_SHRINE, IT_SWORD, IT_PIECE, IT_MANTLE };
 #define DOOR_REACH     1.5f      /* measured to a point just in front of the door */
 #define VILLAGER_REACH 1.6f
+static int nearMantle(void) { return inMeadow() && dist2(px, pz, MANTLE_X, MANTLE_Z) < MANTLE_REACH * MANTLE_REACH; }
+
 static int interactTarget(void) {
     float best = 1e9f, d;
     int tgt = IT_NONE;
     d = dist2(px, pz, ix, iz);
     if (itemHere() && d < INTERACT_R * INTERACT_R && d < best) { best = d; tgt = IT_CRATE; }
-    if (!inMeadow()) return tgt;                      /* the door, the villager and the shrine are in the meadow */
+    if (swordState == 0 && swordScene == scene) {     /* the sword and the stone can be dropped in any scene */
+        d = dist2(px, pz, swx, swz);
+        if (d < INTERACT_R * INTERACT_R && d < best) { best = d; tgt = IT_SWORD; }
+    }
+    if (pieceState == 0 && pieceScene == scene) {
+        d = dist2(px, pz, pcx, pcz);
+        if (d < INTERACT_R * INTERACT_R && d < best) { best = d; tgt = IT_PIECE; }
+    }
+    if (!inMeadow()) return tgt;                      /* the door, the villager, the shrine and the mantle are in the meadow */
+    if (pieceState == 1 && nearMantle()) { d = dist2(px, pz, MANTLE_X, MANTLE_Z); if (d < best) { best = d; tgt = IT_MANTLE; } }
     if (doorState == 0 || doorState == 2) {          /* idle, so it can be used from either side */
         float d1 = dist2(px, pz, DOOR_X - 0.55f, 0.0f), d2 = dist2(px, pz, DOOR_X + 0.55f, 0.0f);
         d = d1 < d2 ? d1 : d2;
@@ -1265,17 +1304,73 @@ static int interactTarget(void) {
     return tgt;
 }
 
+/* put the sword down at your feet, standing the way it was found */
+static void dropSword(void) {
+    float fx = (float)cosLerp(yawI) / 4096.0f, fz = (float)sinLerp(yawI) / 4096.0f;
+    swordState = 0; swordScene = scene;
+    swx = px + fx * 0.55f; swz = pz + fz * 0.55f;
+    say("sword down", 50);
+}
+static void dropPiece(void) {
+    float fx = (float)cosLerp(yawI) / 4096.0f, fz = (float)sinLerp(yawI) / 4096.0f;
+    pieceState = 0; pieceScene = scene;
+    pcx = px + fx * 0.55f; pcz = pz + fz * 0.55f;
+    pcy = groundAt(pcx, pcz, py) + PIECE_R;
+    say("put the stone down", 60);
+}
+/* the rune stone goes into the mantle's socket: the door is unlocked for good and swings open */
+static void setOnMantle(void) {
+    if (pieceState != 1) { say("an empty socket in the stone", 80); return; }
+    pieceState = 2; mantleDone = 1;
+    if (!doorUnlocked) {
+        doorUnlocked = 1;
+        doorSign = (px < DOOR_X) ? 1 : -1;
+        if (doorState == 2) doorState = 3;                  /* if it was open, let it swing shut and open again */
+        else if (doorState == 0) { doorState = 1; doorEverOpened = 1; }
+        say("the stone fits. the door swings open!", 150);
+    } else say("the stone is already set", 60);
+}
+
 static void doUse(void) {
     if (held) {                             /* start the throw: the crate leaves on THROW_RELEASE_FRAME */
         if (!pa.throwing) animStartSwing(&pa);
         return;
     }
-    switch (interactTarget()) {
+    int tgt = interactTarget();
+    if (pieceState == 1) {                  /* hands full of the rune stone: set it down, or on the mantle */
+        if (tgt == IT_MANTLE || nearMantle()) setOnMantle();
+        else dropPiece();
+        return;
+    }
+    if (swordState == 1) {
+        /* the sword stays in the hand while you talk or use the door; away from everything, B puts it down */
+        if (!(tgt == IT_DOOR || tgt == IT_VILLAGER || tgt == IT_SHRINE || tgt == IT_MANTLE)) {
+            if (tgt == IT_CRATE || tgt == IT_PIECE) { say("one hand: B puts the sword down", 70); return; }
+            dropSword();
+            return;
+        }
+    }
+    switch (tgt) {
     case IT_CRATE:
         held = 1;
         say("picked up - B to throw", 80);
         break;
+    case IT_SWORD:
+        swordState = 1; swordScene = scene;
+        say("the old sword - X swings it", 100);
+        break;
+    case IT_PIECE:
+        pieceState = 1; pieceScene = scene;
+        say("a rune stone, warm to the touch", 100);
+        break;
+    case IT_MANTLE:
+        setOnMantle();
+        break;
     case IT_DOOR:
+        if (!doorUnlocked) {                          /* the puzzle: the mantle wants its stone */
+            say("locked. the mantle's socket is empty", 110);
+            break;
+        }
         if (doorState == 0) {
             doorSign = (px < DOOR_X) ? 1 : -1;       /* it swings away from you */
             doorState = 1; doorEverOpened = 1;
@@ -1326,15 +1421,16 @@ static void resolveAttack(void) {
     if (!inMeadow()) { attackPending = 0; return; }           /* the only enemy lives in the meadow */
     if (estate != 0) { say("nothing to fight", 50); return; }
     float ady = py - ey; if (ady < 0) ady = -ady;
-    if (dist2(px, pz, ex, ez) < 1.3f * 1.3f && ady < 1.2f) {
+    float reach = attackIsSword ? 1.75f : 1.3f;                /* the blade is longer than the arm */
+    if (dist2(px, pz, ex, ez) < reach * reach && ady < 1.2f) {
         float fx = (float)cosLerp(yawI) / 4096.0f;
         float fz = (float)sinLerp(yawI) / 4096.0f;
         float dx = ex - px, dz = ez - pz;
         float m = (dx < 0 ? -dx : dx);
         if ((dz < 0 ? -dz : dz) > m) m = (dz < 0 ? -dz : dz);
         if (m > 0.001f) { dx /= m; dz /= m; }
-        if (dx * fx + dz * fz > 0.15f) {
-            if (!isClient()) enemyHurt();
+        if (dx * fx + dz * fz > (attackIsSword ? -0.05f : 0.15f)) {     /* a sword sweeps wide */
+            if (!isClient()) { if (attackIsSword) ehp = 1; enemyHurt(); }   /* the blade cuts him down in one */
             else if (enemyAway) say("he sleeps: the host is away", 60);
             else { eflash = 14; say("hit!", 40); netSendEventAt(&mpNet, EV_HIT_ENEMY, 1, q8(px), q8(pz)); }   /* the host owns him: ask */
         } else say("you swing at air", 40);
@@ -1343,7 +1439,7 @@ static void resolveAttack(void) {
 
 static void doAttack(void) {
     if (pa.throwing) return;                /* a swing or throw is already under way */
-    animStartSwing(&pa); attackPending = 1;
+    animStartSwing(&pa); attackPending = 1; attackIsSword = (swordState == 1);
 }
 
 /* ---- drawing -----------------------------------------------------------------*/
@@ -1378,6 +1474,56 @@ static void drawBox(const Box *b) {
     glPopMatrix(1);
 }
 
+/* a box with its base at y0, in the current matrix (the sword's parts, the stone) */
+static void boxPart(float x, float y0, float z, float w, float h, float d, u8 R, u8 G, u8 B) {
+    Box q = { x, z, w, d, y0 + h, h, R, G, B, 0 };
+    drawBox(&q);
+}
+
+/* the sword: the middle of the grip at the origin, the blade along +y, in world units */
+static void drawSwordMesh(void) {
+    boxPart(0.0f, -0.16f, 0.0f, 0.10f, 0.06f, 0.10f, 198, 166,  66);   /* pommel */
+    boxPart(0.0f, -0.10f, 0.0f, 0.06f, 0.22f, 0.06f,  92,  62,  40);   /* grip */
+    boxPart(0.0f,  0.12f, 0.0f, 0.34f, 0.05f, 0.09f, 186, 156,  74);   /* guard */
+    boxPart(0.0f,  0.17f, 0.0f, 0.10f, 0.58f, 0.03f, 222, 228, 236);   /* blade */
+    boxPart(0.0f,  0.75f, 0.0f, 0.06f, 0.08f, 0.03f, 236, 242, 248);   /* point */
+}
+
+/* the sword where it was left: hilt up, the point in the ground, leaning a little */
+static void drawSwordWorld(void) {
+    float g = groundAt(swx, swz, 99.0f);
+    if (g < -90.0f) g = 0.0f;
+    glPushMatrix();
+    glTranslatef(swx, g, swz);
+    glRotateYi(6000);
+    glRotateXi(-1700);
+    glTranslatef(0.0f, 0.92f, 0.0f);      /* the point sits just under the ground */
+    drawSwordMesh();
+    glPopMatrix(1);
+}
+
+/* the rune stone: a tilted crystal that turns where it lies */
+static void drawCrystal(float x, float y, float z, int spin) {
+    glPushMatrix();
+    glTranslatef(x, y, z);
+    glRotateYi(spin);
+    glRotateZi(8000);
+    glRotateXi(3600);
+    boxPart(0.0f, -0.17f, 0.0f, 0.30f, 0.34f, 0.30f, 120, 208, 255);
+    glRotateZi(16000);
+    boxPart(0.0f, -0.08f, 0.0f, 0.14f, 0.16f, 0.14f, 232, 250, 255);   /* a bright core */
+    glPopMatrix(1);
+}
+
+/* once the stone is set: the crystal on the mantle and a pale shaft of light above it */
+static void drawMantleLight(void) {
+    if (!mantleDone) return;
+    float bob = 0.02f * (float)((frame >> 2) & 7);
+    drawCrystal(MANTLE_X, MANTLE_TOP + 0.22f + bob, MANTLE_Z, frame * 160);
+    boxPart(MANTLE_X, MANTLE_TOP + 0.02f, MANTLE_Z, 0.30f, 0.04f, 0.30f, 226, 244, 255);
+    boxPart(MANTLE_X, MANTLE_TOP + 0.44f, MANTLE_Z, 0.14f, 0.50f, 0.14f, 176, 216, 240);
+}
+
 static void drawCharacter(float x, float y, float z, int yaw, const SkelMix *mix,
                           int tr, int tg, int tb) {
     glPushMatrix();
@@ -1403,6 +1549,21 @@ static void drawCharacter(float x, float y, float z, int yaw, const SkelMix *mix
         glScalef(0.32f / SKEL_SCALE, 0.32f / SKEL_SCALE, 0.32f / SKEL_SCALE);
         Box cb = {0, 0, 1, 1, 0.5f, 1.0f, 226, 196, 96};
         drawBox(&cb);
+        glPopMatrix(1);
+    }
+    if (swordState == 1) {
+        /* the sword is a child of the same hand: it follows every frame of the walk, and the swing */
+        m4x3 hm;
+        skelHandMix(mix, &hm);
+        glPushMatrix();
+        glMultMatrix4x3(&hm);
+        glTranslatef(HELD_OFF_X, HELD_OFF_Y + 0.02f, HELD_OFF_Z);
+#ifndef SWORD_HAND_RX
+#define SWORD_HAND_RX (-2500)                   /* the blade hangs along the arm, tip toward the ground; the swing lifts it */
+#endif
+        glRotateXi(SWORD_HAND_RX);
+        glScalef(1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE);
+        drawSwordMesh();
         glPopMatrix(1);
     }
     glPopMatrix(1);
@@ -2020,6 +2181,9 @@ static void drawScene(void) {
         if (inView(ex, ez, 0.6f)) drawEnemy();
     }
     if (itemHere() && inView(ix, iz, 0.4f)) drawItem();
+    if (swordState == 0 && swordScene == scene && inView(swx, swz, 0.4f)) drawSwordWorld();
+    if (pieceState == 0 && pieceScene == scene && inView(pcx, pcz, 0.4f)) drawCrystal(pcx, pcy, pcz, frame * 120);
+    if (pieceState == 2 && inMeadow() && inView(MANTLE_X, MANTLE_Z, 0.5f)) drawMantleLight();
     drawCoins();
     drawPortal();
 
@@ -2112,9 +2276,19 @@ static const char *promptText(void) {
     if (talkTimer) return talkText;
     if (msgTimer)  return msg;
     if (held)      return "> carrying (B throws)   ";
-    switch (interactTarget()) {
+    if (pieceState == 1) return nearMantle() ? "> B: set it in the mantle" : "> B: put the stone down";
+    int t = interactTarget();
+    if (swordState == 1) {
+        if (t == IT_DOOR) return doorUnlocked ? (doorState == 0 ? "> B: open the door " : "> B: close the door") : "> the door is locked ";
+        if (t == IT_VILLAGER || t == IT_SHRINE) return "> B: talk";
+        return "> X: swing    B: put down";
+    }
+    switch (t) {
     case IT_CRATE:    return "> B: pick up";
-    case IT_DOOR:     return doorState == 0 ? "> B: open the door " : "> B: close the door";
+    case IT_SWORD:    return "> B: take the sword";
+    case IT_PIECE:    return "> B: take the stone";
+    case IT_MANTLE:   return "> an empty socket";
+    case IT_DOOR:     return !doorUnlocked ? "> the door is locked " : (doorState == 0 ? "> B: open the door " : "> B: close the door");
     case IT_VILLAGER:
     case IT_SHRINE:   return "> B: talk";
     default:          return (estate == 0 && dist2(px, pz, ex, ez) < 2.0f) ? "> X: attack" : "";
@@ -2140,6 +2314,9 @@ static u32 hudKey(int r) {
     case 4: case 5: return texBytes * 7u + (u32)scene * 131u + loadTicks;
     case 14: return (pa.sprintBlend > 2048 || sprintLatch) ? 1u : 0u;
     case 17: promptNow = promptText(); return ((u32)(uintptr_t)promptNow) * 31u + (talkTimer ? 1u : 0u) + msgSerial * 7919u;
+#ifdef SCRIPT_DEBUG_QUEST
+    case 2: return (u32)(frame >> 2);
+#endif
     case 19: return (u32)(uintptr_t)animName;
     case 20: return (u32)(frame >> 3);                    /* polygons: refreshed 7 times a second */
     case 21: return (u32)(frame >> 2);                    /* position: 15 times a second */
@@ -2213,11 +2390,13 @@ static void hudPrint(int r) {
     case 22:
         iprintf("\x1b[22;1H\x1b[37m %-30s", scene == SC_LEVEL ? (levelDefs[curLevel].hasExit ? "obj: find the exit" : "obj: explore") : !inMeadow() ? "obj: the arch leads home" : goalReached ? "obj: you made it up here!"
                                 : doorEverOpened ? "obj: cross the pit, climb up"
-                                : (everKilled || coinCount) ? "obj: open the east door (B)"
-                                : "obj: beat the shard (X)");
+                                : !doorUnlocked ? "obj: set the stone in the mantle"
+                                : "obj: through the east door");
         break;
     case 23: iprintf("\x1b[23;1H\x1b[37mbuild %s  fps %2d \x1b[39m", __TIME__, gameFps); break;
-#ifdef SCRIPT_DEBUG_DOOR
+#ifdef SCRIPT_DEBUG_QUEST
+    case 2:  iprintf("\x1b[2;1H\x1b[37msw%d st%d mt%d dr%d lk%d e%d h%d  ", swordState, pieceState, mantleDone, doorState, !doorUnlocked, estate, ehp); break;
+#elif defined(SCRIPT_DEBUG_DOOR)
     case 2:  iprintf("\x1b[2;1H\x1b[37mdoor s%d t%3d ang%6d y%d  ", doorState, (int)(doorT * 100.0f), doorAng, (int)(py * 100.0f)); break;
     case 3:  iprintf("\x1b[3;1H\x1b[37mwater %s tex frame %d ", waterOk() ? "ok" : "FAILED", (frame / 6) % WATER_FRAMES); break;
 #elif defined(SCRIPT_EFUZZ)
@@ -2799,6 +2978,9 @@ int main(void) {
     fpsInit();
     respawn();
     resetItem();
+    swordState = 0; swordScene = SC_MEADOW; swx = SWORD_X; swz = SWORD_Z;
+    pieceState = 0; pieceScene = SC_MEADOW; pcx = PIECE_X; pcz = PIECE_Z; pcy = 1.4f + PIECE_R;
+    mantleDone = 0; doorUnlocked = 0; attackIsSword = 0;
     nx = -1.6f; nz = -1.0f; nyaw = 16384;
     ex = ENEMY_HOME_X; ez = ENEMY_HOME_Z; ey = 0.0f; evy = 0.0f;
     vnyaw = angleOf(DOOR_X - vnx, 0.0f - vnz);
