@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Atlas picker - which parts of the texture to keep</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #15181f; color: #dfe4ee; font: 14px/1.45 ui-sans-serif, system-ui, sans-serif; }
+  header { padding: 14px 18px 6px; }
+  h1 { font-size: 17px; margin: 0 0 4px; font-weight: 600; }
+  p.sub { margin: 0; color: #9aa3b2; max-width: 72ch; }
+  main { display: flex; gap: 16px; padding: 14px 18px 24px; align-items: flex-start; flex-wrap: wrap; }
+  #wrap { position: relative; }
+  canvas { display: block; background: #000; border-radius: 8px; box-shadow: 0 0 0 1px #2a3040; cursor: crosshair; image-rendering: pixelated; }
+  aside { width: 300px; }
+  .row { display: flex; gap: 8px; align-items: center; margin-bottom: 8px; }
+  button { background: #232a38; color: #dfe4ee; border: 1px solid #34405a; border-radius: 7px; padding: 6px 11px; cursor: pointer; font: inherit; }
+  button:hover { background: #2b3446; }
+  button.primary { background: #2f5fd0; border-color: #3d70e6; }
+  #list { list-style: none; margin: 0 0 10px; padding: 0; max-height: 320px; overflow: auto; }
+  #list li { display: flex; justify-content: space-between; gap: 8px; padding: 4px 8px; border-radius: 6px; background: #1d2330; margin-bottom: 4px; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+  #list li b { font-weight: 500; color: #a9b6cf; }
+  #list li span.del { cursor: pointer; color: #e2707a; }
+  textarea { width: 100%; height: 96px; background: #12151c; color: #cfe0ff; border: 1px solid #2a3040; border-radius: 7px; font: 12px ui-monospace, monospace; padding: 8px; }
+  .note { color: #8f9aac; font-size: 12.5px; margin: 8px 0 0; }
+  .k { color: #7fd3a0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Which parts of the texture should stay?</h1>
+  <p class="sub">Drag boxes over the parts that need real pixels - face, goggles, mouth, any logo. Everything you leave
+  unmarked becomes <span class="k">one flat colour</span> per triangle and costs no texture space, which is what lets the
+  marked parts keep full detail in a 128&times;128 atlas.</p>
+</header>
+<main>
+  <div id="wrap"><canvas id="c" width="1024" height="1024"></canvas></div>
+  <aside>
+    <div class="row">
+      <button id="clear">Clear all</button>
+      <button id="hint">Face hints</button>
+      <button id="copy" class="primary">Copy JSON</button>
+    </div>
+    <ul id="list"></ul>
+    <textarea id="out" spellcheck="false" readonly></textarea>
+    <p class="note">Coordinates are UV fractions of the original 4096&times;4096 atlas. Drag a new box to add; click a box
+    (or its &times;) to remove. Send the JSON back with the model.</p>
+  </aside>
+</main>
+<script>
+(() => {
+  const cv = document.getElementById('c');
+  const ctx = cv.getContext('2d');
+  const list = document.getElementById('list');
+  const out = document.getElementById('out');
+  const img = new Image();
+  let rects = [];           // {x0,y0,x1,y1} in image pixels (0..1024)
+  let drag = null;
+  const HINTS = [           // the two eye islands found in this atlas
+    {x0: 0.600, y0: 0.110, x1: 0.700, y1: 0.200},
+    {x0: 0.720, y0: 0.555, x1: 0.810, y1: 0.640},
+  ].map(r => ({x0: r.x0 * 1024, y0: r.y0 * 1024, x1: r.x1 * 1024, y1: r.y1 * 1024}));
+
+  img.onload = () => { cv.width = img.width; cv.height = img.height; resize(); draw(); };
+  img.src = 'atlas.png';
+
+  function resize() {
+    const max = Math.min(620, window.innerHeight - 150);
+    cv.style.width = max + 'px';
+    cv.style.height = max + 'px';
+  }
+  window.addEventListener('resize', () => { resize(); draw(); });
+
+  function toImg(e) {
+    const b = cv.getBoundingClientRect();
+    return {x: (e.clientX - b.left) / b.width * cv.width, y: (e.clientY - b.top) / b.height * cv.height};
+  }
+  function draw() {
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    if (img.complete) ctx.drawImage(img, 0, 0, cv.width, cv.height);
+    ctx.lineWidth = 2;
+    for (const r of rects) {
+      ctx.strokeStyle = '#5dff9a';
+      ctx.fillStyle = 'rgba(93,255,154,0.16)';
+      ctx.fillRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+      ctx.strokeRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    }
+    if (drag) {
+      const r = norm(drag);
+      ctx.strokeStyle = '#ffd166';
+      ctx.strokeRect(r.x0, r.y0, r.x1 - r.x0, r.y1 - r.y0);
+    }
+    ctx.strokeStyle = 'rgba(255,255,255,0.07)';
+    ctx.lineWidth = 1;
+    for (let i = 1; i < 8; i++) {
+      const p = i / 8 * cv.width;
+      ctx.beginPath(); ctx.moveTo(p, 0); ctx.lineTo(p, cv.height); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(0, p); ctx.lineTo(cv.width, p); ctx.stroke();
+    }
+  }
+  const norm = d => ({x0: Math.min(d.x0, d.x1), y0: Math.min(d.y0, d.y1), x1: Math.max(d.x0, d.x1), y1: Math.max(d.y0, d.y1)});
+
+  cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); const p = toImg(e); drag = {x0: p.x, y0: p.y, x1: p.x, y1: p.y}; draw(); });
+  cv.addEventListener('pointermove', e => { if (!drag) return; const p = toImg(e); drag.x1 = p.x; drag.y1 = p.y; draw(); });
+  cv.addEventListener('pointerup', () => {
+    if (!drag) return;
+    const r = norm(drag);
+    drag = null;
+    if (r.x1 - r.x0 >= 6 && r.y1 - r.y0 >= 6) { rects.push(r); render(); }
+    draw();
+  });
+
+  function render() {
+    list.innerHTML = '';
+    rects.forEach((r, i) => {
+      const li = document.createElement('li');
+      const uv = `u ${(r.x0 / cv.width).toFixed(3)}-${(r.x1 / cv.width).toFixed(3)}  v ${(r.y0 / cv.height).toFixed(3)}-${(r.y1 / cv.height).toFixed(3)}`;
+      li.innerHTML = `<b>${uv}</b>`;
+      const del = document.createElement('span');
+      del.className = 'del'; del.textContent = '×';
+      del.onclick = () => { rects.splice(i, 1); render(); draw(); };
+      li.appendChild(del);
+      list.appendChild(li);
+    });
+    const json = rects.map(r => [r.x0 / cv.width, r.y0 / cv.height, r.x1 / cv.width, r.y1 / cv.height]
+      .map(v => Math.round(v * 1000) / 1000));
+    out.value = JSON.stringify(json);
+    draw();
+  }
+  document.getElementById('clear').onclick = () => { rects = []; render(); };
+  document.getElementById('hint').onclick = () => { rects = rects.concat(HINTS); render(); };
+  document.getElementById('copy').onclick = async () => {
+    out.select();
+    try { await navigator.clipboard.writeText(out.value); document.getElementById('copy').textContent = 'Copied'; }
+    catch { document.execCommand('copy'); }
+    setTimeout(() => document.getElementById('copy').textContent = 'Copy JSON', 1200);
+  };
+  render();
+})();
+</script>
+</body>
+</html>
