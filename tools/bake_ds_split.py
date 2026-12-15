@@ -41,9 +41,17 @@ def skin_frames(js, b, anim, times):
     return out
 
 
+def coherent_uvs(wpos, spos, suv):
+    """Give each low-poly vertex the UV of its nearest ORIGINAL vertex. This is what the remesh should have done.
+    Doing it per triangle corner instead is what left 1016 split vertices and one 2-6 texel fragment per triangle -
+    welded vertices all share one UV now, so adjacent triangles form contiguous islands again."""
+    d2 = ((wpos[:, None, :] - spos[None, :, :]) ** 2).sum(-1)
+    return suv[np.argmin(d2, 1)]
+
+
 def build_group_atlas(tris, uv, idx, pos, src, T, name):
-    """Pack this group's UV islands into its own T x T atlas; returns (atlas, uv_remap, scale)."""
-    # islands over this group, grouped by (position, uv) so UV-split vertices still join up
+    """Rasterise each contiguous island at a high density, then scale the whole island so it fits (and fills) the box.
+    With coherent UVs there are only 1-3 islands per part, so each island can take the atlas size it deserves."""
     parent = {int(t): int(t) for t in tris}
     def find(a):
         while parent[a] != a:
@@ -68,34 +76,46 @@ def build_group_atlas(tris, uv, idx, pos, src, T, name):
         groups.setdefault(find(int(t)), []).append(int(t))
     islands = list(groups.values())
 
-    s = T * 8
-    best = None
-    while s >= 16:
-        masks, bufs, los, placed = [], [], [], None
+    BASE = 512
+    raw = []
+    for isl in islands:
+        buf, msk, lo = C.raster_island(isl, uv, idx, src, BASE)
+        if not msk.any():
+            raw.append((np.zeros((1, 1), bool), np.zeros((1, 1, 3), np.uint8), lo, 1e9, 1e9))
+            continue
+        ys, xs = np.nonzero(msk)
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        b2, m2 = P.dilate_colour(buf[y0:y1, x0:x1], msk[y0:y1, x0:x1], 2)
+        raw.append((m2, b2, lo + np.array([x0, y0]) / BASE, m2.shape[1], m2.shape[0]))
+    # one common scale so that all islands fit together; each island is never upscaled beyond BASE density
+    f = min(1.0, min(T / (w + 1e-9) for _, _, _, w, h in raw), min(T / (h + 1e-9) for _, _, _, w, h in raw))
+    placed = None
+    while f > 0.02:
         masks, bufs, los = [], [], []
-        for isl in islands:
-            buf, msk, lo = C.raster_island(isl, uv, idx, src, s)
-            if not msk.any():
+        for m2, b2, lo, w, h in raw:
+            if w > 1e8:     # degenerate
                 masks.append(np.zeros((1, 1), bool)); bufs.append(np.zeros((1, 1, 3), np.uint8)); los.append(lo)
                 continue
-            ys, xs = np.nonzero(msk)
-            y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-            b2, m2 = P.dilate_colour(buf[y0:y1, x0:x1], msk[y0:y1, x0:x1], 2)
-            masks.append(m2); bufs.append(b2); los.append(lo + np.array([x0, y0]) / s)
+            nw, nh = max(1, int(round(w * f))), max(1, int(round(h * f)))
+            masks.append(np.asarray(Image.fromarray(m2.astype(np.uint8) * 255).resize((nw, nh), Image.NEAREST), bool))
+            bufs.append(np.asarray(Image.fromarray(b2).resize((nw, nh), Image.LANCZOS)))
+            los.append(lo)
         placed = P.pack_masks_pixel(masks, T, T)
         if placed is not None:
-            best = (s, masks, bufs, los, placed)
             break
-        s = int(s * 0.9)
-    if best is None:
+        f *= 0.9
+    if placed is None:
         raise SystemExit(f"{name}: does not fit in {T}x{T}")
-    s, masks, bufs, los, placed = best
+    scales = [BASE * f for _ in islands]
+    placed = P.pack_masks_pixel(masks, T, T)
+    if placed is None:
+        raise SystemExit(f"{name}: does not fit in {T}x{T}")
     atlas = np.zeros((T, T, 3), np.float32)
     for i, (x, y) in enumerate(placed):
         hh, ww = masks[i].shape
         sub = atlas[y:y + hh, x:x + ww]
         sub[masks[i]] = bufs[i][masks[i]]
-    # bleed the empty texels so filtering does not drag colours toward black
+    # bleed the empty texels
     valid = atlas.max(2) > 8
     for _ in range(6):
         grown, shade = valid.copy(), atlas.copy()
@@ -108,12 +128,13 @@ def build_group_atlas(tris, uv, idx, pos, src, T, name):
         atlas, valid = shade, grown
     remap = {}
     for i, isl in enumerate(islands):
-        x, y = placed[i]; lo = los[i]
+        x, y = placed[i]; lo = los[i]; sc = scales[i]
         for t in isl:
-            remap[t] = ((uv[idx[t]] - lo) * s + np.array([x, y])) / T + 0.5 / T
+            remap[t] = ((uv[idx[t]] - lo) * sc + np.array([x, y])) / T + 0.5 / T
     used = sum(int(m.sum()) for m in masks)
-    print(f"  {name}: {len(islands)} islands, {len(tris)} tris, {s} texels/UV, {used}/{T*T} texels ({100.0*used/(T*T):.0f}%)")
-    return atlas, remap, s
+    print(f"  {name}: {len(islands)} islands, {len(tris)} tris, "
+          f"{'/'.join(str(int(s)) for s in scales)} texels/UV, {used}/{T*T} texels ({100.0*used/(T*T):.0f}%)")
+    return atlas, remap, scales
 
 
 def main():
@@ -127,6 +148,7 @@ def main():
     ap.add_argument("--tex0", type=int, default=64)     # face
     ap.add_argument("--tex1", type=int, default=128)    # jacket
     ap.add_argument("--tex2", type=int, default=64)     # rest
+    ap.add_argument("--layout", default="", help="rebase rebake.json (f rom rebake.py); overrides everything above")
     args = ap.parse_args()
 
     js, b = R.read_glb(args.inp)
@@ -162,11 +184,31 @@ def main():
     rest_t = np.nonzero(rest_mask)[0]
     print(f"face {len(face_t)} tris, jacket {len(jacket_t)} tris, rest {len(rest_t)} tris")
 
-    groups = [(face_t, args.tex0, "face"), (jacket_t, args.tex1, "jacket"), (rest_t, args.tex2, "rest")]
-    atlases, remaps = [], []
-    for tris, T, name in groups:
-        atlas, remap, s = build_group_atlas(list(tris), uv, idx, pos, src, T, name)
-        atlases.append(atlas); remaps.append(remap)
+    # --- consume the rebaked UV layout (rebake.py): contiguous charts per part, texel-baked atlases
+    import json as _json
+    rb = _json.load(open(args.layout))
+    vuv = np.array(rb["vuv"], np.float32)
+    tid = np.array(rb["tid"], np.int32)
+    sizes = rb["sizes"]
+    assert len(vuv) == nv, f"layout has {len(vuv)} uvs, mesh welded to {nv}"
+    assert len(tid) == len(faces)
+
+    atlases = []
+    for g in range(3):
+        png = args.layout.replace(".json", f"_{['face', 'jacket', 'rest'][g]}_atlas.png")
+        img_p = Image.open(png).convert("RGB")
+        if img_p.size[0] != sizes[g]:
+            img_p = img_p.resize((sizes[g], sizes[g]), Image.NEAREST)
+        img = np.asarray(img_p).astype(np.float32)
+        atlases.append(img)
+
+    groups, remaps = [], []
+    for g in range(3):
+        tris = np.nonzero(tid == g)[0]
+        remap = {int(t): np.stack([vuv[faces[t, 0]], vuv[faces[t, 1]], vuv[faces[t, 2]]], 0) for t in tris}
+        groups.append((tris, sizes[g], ["face", "jacket", "rest"][g]))
+        remaps.append(remap)
+        print(f"  part {g} ({['face','jacket','rest'][g]}): {len(tris)} tris, atlas {sizes[g]}x{sizes[g]}")
 
     # frames
     anim = next((a for a in js["animations"] if a["name"] == args.clip), js["animations"][0])
