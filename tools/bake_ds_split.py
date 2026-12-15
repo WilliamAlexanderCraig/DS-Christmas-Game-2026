@@ -1,5 +1,7 @@
 #!/usr/bin/env python3
-"""bake_ds_split.py - bake a character into the DS's idea of a character, split over three textures.
+"""LEGACY - superseded by unwrap_ds.py + bake_ds_final.py. Only skin_frames() from this file is still used.
+
+bake_ds_split.py - bake a character into the DS's idea of a character, split over three textures.
 
 The face, the jacket and the rest of the body each get their own atlas, so the face can hold the eyes at a useful
 density instead of competing with the jacket for one 128x128 sheet. Everything the DS cannot do at run time is baked:

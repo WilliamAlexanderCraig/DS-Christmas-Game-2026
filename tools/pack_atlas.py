@@ -24,6 +24,14 @@ import compact_atlas as C
 
 
 # ---------------------------------------------------------------- packing ---
+def ds_tile16(px):
+    """8x8 texel tiles for the DS's 16-bit texture memory, tiles left-to-right then top-to-bottom; writing the result
+    row-major into a C array gives the DS byte order."""
+    h, w = px.shape[:2]
+    blocks = [px[ty:ty + 8, tx:tx + 8].reshape(64, px.shape[2]) for ty in range(0, h, 8) for tx in range(0, w, 8)]
+    return np.concatenate(blocks).reshape(h, w, px.shape[2])
+
+
 def pack_masks_pixel(masks, W, H, y_top=0):
     """Pack masks pixel by pixel. Each mask is a bool array; returns [(x, y)] (top-left of each mask's box) or None.
 
