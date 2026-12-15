@@ -813,7 +813,7 @@ static void updatePlayer(void) {
     float dx = px - oldX, dz = pz - oldZ;
     float ax = dx < 0 ? -dx : dx, az = dz < 0 ? -dz : dz;
     float dist = (ax > az) ? ax + 0.4142f * az : az + 0.4142f * ax;
-    animGait(&pa, dist, dist > 0.0002f, SKEL_STRIDE_WORLD, RUN_STRIDE_WORLD);
+    animGait(&pa, dist, dist > 0.0002f, PLAYER_STRIDE_WORLD, PLAYER_RUN_STRIDE_WORLD);
 
     animUpdate(jumpedNow, !landedNow);
 
@@ -2177,7 +2177,7 @@ static void updateGuest(int nowMs) {
         float ax = dx < 0 ? -dx : dx, az = dz < 0 ? -dz : dz;
         float dist = (ax > az) ? ax + 0.4142f * az : az + 0.4142f * ax;        /* the same cheap distance as the local player's */
         animRemoteFrame(&ga, dist, (guestFlags & NET_F_MOVING) != 0, (guestFlags & NET_F_SPRINT) != 0,
-                        SKEL_STRIDE_WORLD, RUN_STRIDE_WORLD, idleStep(), airLoopStep());
+                        PLAYER_STRIDE_WORLD, PLAYER_RUN_STRIDE_WORLD, idleStep(), airLoopStep());
     }
 }
 
@@ -2840,6 +2840,9 @@ static void loadScene(int id, float ax, float az, int ayaw) {
     if (held) itemScene = id;                                /* a carried crate comes with you */
     glResetTextures();                                       /* free every texture and palette ... */
     texBytes = 0;
+#ifdef HERO_BIKER
+    skelHeroInit(); texBytes += heroBytes;                   /* the biker's three textures are in every scene */
+#endif
     scene = id; sceneLive = 1;
     if (id == SC_MEADOW) { npcInit(); waterInit(); grassInit(0); treeInit(0); buildMeadow(); }     /* ... and upload only this scene's */
 #ifdef DBG_B_THEME0
@@ -2989,6 +2992,7 @@ int main(void) {
     videoSetMode(MODE_0_3D);
     vramSetBankA(VRAM_A_TEXTURE);
     vramSetBankB(VRAM_B_TEXTURE);       /* A (128 KB) is the girl's texture; B holds the water frames */
+    vramSetBankE(VRAM_E_TEX_PALETTE);   /* the biker's three 16-colour textures keep their palettes here */
 
     glInit();
     skelInit();

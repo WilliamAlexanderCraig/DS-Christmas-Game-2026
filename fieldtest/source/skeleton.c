@@ -26,6 +26,9 @@
 #include <string.h>
 #include "skeleton.h"
 #include "skeleton_data.h"
+#ifdef HERO_BIKER
+#include "hero_data.h"
+#endif
 
 extern const signed char skeleton_frames_bin[];
 extern const unsigned short skeleton_colors_bin[];
@@ -40,6 +43,30 @@ extern const unsigned char skeleton_mask_bin[];
 #define MASK    ((const u8 *)skeleton_mask_bin)
 
 #define NCOORD  (SKEL_VERT_COUNT * 3)
+
+#ifndef SKEL_CULL
+#define SKEL_CULL POLY_CULL_BACK   /* the bake orients every triangle outward and strips keep that winding */
+#endif
+
+/* Which character a draw / hand / pose call is about. The red enemy is always the skeleton; the players are the biker when
+   HERO_BIKER is on (tools/bake_hero.py: the SAME clips and frame numbers, retargeted onto the biker's rig, so the
+   animation code and the network packets do not know the difference). The pose arrays differ in length, so everything
+   that reads them goes through these four variables, set by selectModel() at the top of every call. */
+static const s16 *mFrames = 0, *mHand = 0;
+static const u8 *mMask = 0;
+static int mCoords = NCOORD, mHero = 0, snapHero = 0;
+static int usePalette;                            /* the palette the next skelDrawMix() uses: 0 = the original colours, 1..2 = see below */
+static void selectModel(void) {
+#ifdef HERO_BIKER
+    mHero = (usePalette != 1);
+#else
+    mHero = 0;
+#endif
+#ifdef HERO_BIKER
+    if (mHero) { mFrames = &hero_frames[0][0][0]; mHand = &hero_hand[0][0]; mMask = hero_mask; mCoords = hero_NVERT * 3; return; }
+#endif
+    mFrames = FRAMES; mHand = HAND; mMask = MASK; mCoords = NCOORD;
+}
 
 /* per-draw colour scale (256 = unchanged) */
 static int tintR = 256, tintG = 256, tintB = 256;
@@ -59,7 +86,6 @@ static inline rgb tinted(u16 c) {
    brightness (so the shading in the atlas, the dark skull against the lighter limbs, survives), and the glowing eyes become
    a hot yellow-orange. Built once at start-up: 418 vertices, nothing per frame. */
 static u16 palCols[2][SKEL_VERT_COUNT];             /* palette 1 = red (the enemy), 2 = teal (a guest player) */
-static int usePalette;                            /* the palette the next skelDrawMix() uses: 0 = the original colours, 1..2 = see above */
 static int playerPalette;                         /* the LOCAL player's palette: player 1 keeps the original, player 2 is teal, on both consoles */
 void skelSetPlayerPalette(int pal) { playerPalette = usePalette = pal; }
 
@@ -104,11 +130,12 @@ void skelClipPose(SkelPose *o, int clip, float phase, int w) {
 static s16 posbuf[NCOORD];      /* the pose drawn last */
 static s16 snapbuf[NCOORD];     /* frozen copy of an earlier pose */
 static s16 lastHand[12], snapHand[12];
-static int have, haveSnap, fadeW;
+static int have, haveSnap, fadeW, lastHero;
 
 void skelFreeze(void) {
     if (!have) return;
     memcpy(snapbuf, posbuf, sizeof(posbuf));
+    snapHero = lastHero;
     memcpy(snapHand, lastHand, sizeof(lastHand));
     haveSnap = 1;
 }
@@ -136,18 +163,20 @@ void skelSetOverlay(const SkelPose *p, int refFrame, int w) {
 
 /* one coordinate of a baked frame, blended with its neighbour */
 static inline int sample(const s16 *base, const SkelPose *p, int i) {
-    int x = base[p->a * NCOORD + i];
-    if (p->lerp) x += ((base[p->b * NCOORD + i] - x) * p->lerp) >> 12;
+    int x = base[p->a * mCoords + i];
+    if (p->lerp) x += ((base[p->b * mCoords + i] - x) * p->lerp) >> 12;
     return x;
 }
 
 static void buildPose(const SkelMix *m) {
-    const s16 *fr = FRAMES;
+    selectModel();
+    const s16 *fr = mFrames;
+    const int nc = mCoords, nv = nc / 3;
     if (m->n == 1) {
         const SkelPose *p = &m->p[0];
-        for (int i = 0; i < NCOORD; i++) posbuf[i] = (s16)sample(fr, p, i);
+        for (int i = 0; i < nc; i++) posbuf[i] = (s16)sample(fr, p, i);
     } else {
-        for (int i = 0; i < NCOORD; i++) {
+        for (int i = 0; i < nc; i++) {
             int acc = 0;
             for (int k = 0; k < m->n; k++)
                 acc += (sample(fr, &m->p[k], i) * m->p[k].w) >> 12;
@@ -155,9 +184,9 @@ static void buildPose(const SkelMix *m) {
         }
     }
     if (ovlW) {                                     /* add the upper-body throw offset */
-        const s16 *ref = fr + ovlRef * NCOORD;
-        for (int v = 0; v < SKEL_VERT_COUNT; v++) {
-            int mk = MASK[v];
+        const s16 *ref = fr + ovlRef * nc;
+        for (int v = 0; v < nv; v++) {
+            int mk = mMask[v];
             if (!mk) continue;
             for (int k = 0; k < 3; k++) {
                 int i = v * 3 + k;
@@ -166,12 +195,13 @@ static void buildPose(const SkelMix *m) {
             }
         }
     }
-    if (fadeW) {                                    /* dissolve from the frozen pose */
+    if (fadeW && snapHero == mHero) {               /* dissolve from the frozen pose (only if it was the same character) */
         int keep = 4096 - fadeW;
-        for (int i = 0; i < NCOORD; i++)
+        for (int i = 0; i < nc; i++)
             posbuf[i] = (s16)((posbuf[i] * keep + snapbuf[i] * fadeW) >> 12);
     }
     have = 1;
+    lastHero = mHero;
 }
 
 /*--- hand attachment ---------------------------------------------------------
@@ -180,28 +210,85 @@ static void buildPose(const SkelMix *m) {
    the m4x3 layout glMultMatrix4x3 wants. It goes through the SAME mix and the
    SAME fade as the vertices, so the attachment can never lag the mesh. */
 void skelHandMix(const SkelMix *m, m4x3 *out) {
+    selectModel();
+    const s16 *HANDS = mHand;
     for (int i = 0; i < 12; i++) {
         int acc = 0;
         for (int k = 0; k < m->n; k++) {
             const SkelPose *p = &m->p[k];
-            int v = HAND[p->a * 12 + i];
-            if (p->lerp) v += ((HAND[p->b * 12 + i] - v) * p->lerp) >> 12;
+            int v = HANDS[p->a * 12 + i];
+            if (p->lerp) v += ((HANDS[p->b * 12 + i] - v) * p->lerp) >> 12;
             acc += (m->n == 1) ? v : (v * p->w) >> 12;
         }
         if (ovlW) {                                 /* the same throw offset, mask = 1 */
-            int o = HAND[ovl.a * 12 + i];
-            if (ovl.lerp) o += ((HAND[ovl.b * 12 + i] - o) * ovl.lerp) >> 12;
-            acc += ((o - HAND[ovlRef * 12 + i]) * ovlW) >> 12;
+            int o = HANDS[ovl.a * 12 + i];
+            if (ovl.lerp) o += ((HANDS[ovl.b * 12 + i] - o) * ovl.lerp) >> 12;
+            acc += ((o - HANDS[ovlRef * 12 + i]) * ovlW) >> 12;
         }
-        if (fadeW) acc = (acc * (4096 - fadeW) + snapHand[i] * fadeW) >> 12;
+        if (fadeW && snapHero == mHero) acc = (acc * (4096 - fadeW) + snapHand[i] * fadeW) >> 12;
         lastHand[i] = (s16)acc;
         out->m[i] = acc;
     }
 }
 
+#ifdef HERO_BIKER
+/*--- the biker ------------------------------------------------------------------------------------------------------
+   390 triangles in three parts (face / jacket / rest), each with its own 16-colour texture (4 bpp + a 16-entry palette in
+   VRAM bank E: 12 KB for all three, against 48 KB in direct colour). Triangles go out in batches: one glBegin for all of
+   them overruns the 6144-word geometry FIFO and the tail silently vanishes. Texture coordinates are TEXELS x 16. */
+static int heroTex[3] = { -1, -1, -1 };
+#define HERO_BATCH 48
+
+void skelHeroInit(void) {
+    heroBytes = 0;
+    glGenTextures(3, heroTex);
+    for (int g = 0; g < 3; g++) {
+        const int T = g == 0 ? hero_TEX0 : g == 1 ? hero_TEX1 : hero_TEX2;
+        const u16 *tex = g == 0 ? hero_tex0 : g == 1 ? hero_tex1 : hero_tex2;
+        const u16 *pal = g == 0 ? hero_pal0 : g == 1 ? hero_pal1 : hero_pal2;
+        glBindTexture(0, heroTex[g]);
+        glTexImage2D(0, 0, GL_RGB16, T == 64 ? TEXTURE_SIZE_64 : TEXTURE_SIZE_128, T == 64 ? TEXTURE_SIZE_64 : TEXTURE_SIZE_128, 0, TEXGEN_TEXCOORD, tex);
+        glColorTableEXT(0, 0, 16, 0, 0, pal);
+        heroBytes += T * T / 2 + 32;
+    }
+    glBindTexture(0, 0);
+}
+
+static void drawHero(void) {
+    /* colour: white keeps the painted texture as is; the guest's teal multiplies it. tint (256 = unchanged) scales either. */
+    int r = 31, g = 31, b = 31;
+    if (usePalette == 2) { r = 17; g = 31; b = 30; }
+    r = (r * tintR) >> 8; g = (g * tintG) >> 8; b = (b * tintB) >> 8;
+    if (r > 31) r = 31;
+    if (g > 31) g = 31;
+    if (b > 31) b = 31;
+    glPolyFmt(POLY_ALPHA(31) | SKEL_CULL | POLY_ID(0));
+    for (int part = 0; part < 3; part++) {
+        const int n = part == 0 ? hero_N0 : part == 1 ? hero_N1 : hero_N2;
+        const s16 *tri = part == 0 ? &hero_tri0[0][0] : part == 1 ? &hero_tri1[0][0] : &hero_tri2[0][0];
+        const s16 *tuv = part == 0 ? &hero_tuv0[0][0] : part == 1 ? &hero_tuv1[0][0] : &hero_tuv2[0][0];
+        glBindTexture(0, heroTex[part]);
+        glColor(RGB15(r, g, b));
+        for (int i0 = 0; i0 < n; i0 += HERO_BATCH) {
+            const int i1 = i0 + HERO_BATCH < n ? i0 + HERO_BATCH : n;
+            glBegin(GL_TRIANGLES);
+            for (int i = i0; i < i1; i++)
+                for (int k = 0; k < 3; k++) {
+                    const int v = tri[i * 3 + k] * 3;
+                    glTexCoord2t16(tuv[i * 6 + k * 2], tuv[i * 6 + k * 2 + 1]);
+                    glVertex3v16(posbuf[v], posbuf[v + 1], posbuf[v + 2]);
+                }
+            glEnd();
+        }
+    }
+    glBindTexture(0, 0);                              /* everything drawn after this is untextured */
+}
+#endif
+
 /*--- drawing ------------------------------------------------------------------*/
 /* where the time goes, for the HUD: 16-bit deltas of TIMER0 (32.7 kHz), accumulated until main reads them */
 u32 skelProfBuild, skelProfSubmit;
+u32 heroBytes;                      /* texture VRAM the biker holds (palette textures + their palettes), added to the HUD's total */
 
 void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
     tintR = tr; tintG = tg; tintB = tb;
@@ -210,13 +297,18 @@ void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
     u16 t1 = TIMER_DATA(0);
     skelProfBuild += (u16)(t1 - t0);
 
+#ifdef HERO_BIKER
+    if (mHero) {                                      /* the biker: textured triangles, three small palette textures */
+        drawHero();
+        tintR = tintG = tintB = 256;
+        skelProfSubmit += (u16)(TIMER_DATA(0) - t1);
+        return;
+    }
+#endif
     const u16 *cols = usePalette ? palCols[usePalette - 1] : COLS;
     const u16 *p = STRIPS;
     int stripIdx = 0;
 
-#ifndef SKEL_CULL
-#define SKEL_CULL POLY_CULL_BACK   /* the bake orients every triangle outward and strips keep that winding */
-#endif
     glPolyFmt(POLY_ALPHA(31) | SKEL_CULL | POLY_ID(0));
 
     for (int mi = 0; mi < SKEL_MESH_COUNT; mi++) {

@@ -5,8 +5,21 @@
 #include "skeleton_data.h"
 
 /* the whole character is authored 2.36 units tall; scale it to game size */
+/* The player (and the guest) are drawn as the biker (tools/bake_hero.py); build with -DHERO_SKELETON to get the skeleton back. */
+#ifndef HERO_SKELETON
+#define HERO_BIKER 1
+#endif
+
 #define SKEL_SCALE  0.80f
 #define SKEL_STRIDE_WORLD (SKEL_STRIDE * SKEL_SCALE)   /* ground covered per cycle */
+/* the biker's legs are longer, so its feet cover more ground per cycle (hero_data.h: HERO_STRIDE_K, from the leg reach ratio) */
+#ifdef HERO_BIKER
+#include "hero_data.h"
+#define PLAYER_STRIDE_K HERO_STRIDE_K
+#else
+#define PLAYER_STRIDE_K 1.0f
+#endif
+#define PLAYER_STRIDE_WORLD (SKEL_STRIDE_WORLD * PLAYER_STRIDE_K)
 
 /* One sampled position in a clip: blend baked frames a and b (global frame
    indices) by lerp (0..4096), and contribute w (0..4096) of the final pose. */
@@ -17,6 +30,9 @@ typedef struct { int a, b, lerp, w; } SkelPose;
 typedef struct { SkelPose p[4]; int n; } SkelMix;
 
 void skelInit(void);
+/* Upload the biker's three textures (call after glResetTextures, with VRAM bank E mapped as texture palette). */
+void skelHeroInit(void);
+extern u32 heroBytes;
 
 /* Sample clip `clip` (SKEL_CLIP_*) at phase 0..1. Looping clips wrap (the last
    frame blends into the first); one-shot clips clamp and hold their last frame. */

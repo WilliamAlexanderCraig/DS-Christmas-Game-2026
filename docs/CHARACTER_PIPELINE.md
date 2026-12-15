@@ -378,3 +378,24 @@ mesh is **598 triangles**: skull 199, arms 64 each, ribs 70, legs 54 each.
 * **What the bake regenerates**: the clip frame count and `SKEL_CLIP_*` indices (`skeleton_data.h`). The hand matrix and the crate
   still align (same bone, same clip), and back-face culling still works because the bake re-orients the winding.
 * **Measured**: player `plr 1.7 ms` (build + submit) against ~5 ms before; both scenes still 60 fps.
+
+## The biker as the player (tools/bake_hero.py)
+
+`fieldtest` draws the player and the co-op guest as the Meshy "biker" (390 triangles) instead of the skeleton; the red enemy
+stays the skeleton. Build with `-DHERO_SKELETON` to get the skeleton back as the player.
+
+* **Same clips, same frame numbers.** `bake_hero.py` bakes the SAME eight KayKit clips (walk, idle, jump start/air/land,
+  throw ref + throw, run: 95 frames, the table in `skeleton_data.h`) onto the biker's Mixamo rig, so the animation code and
+  the network packets (which carry clip phases, not poses) did not change. Output: `hero_data.c/.h` (positions per frame as
+  s16, the hand-slot matrix per frame, the upper-body mask, per-part triangles and per-corner UVs, three textures).
+* **Retarget.** Torso/head: the donor's world-rotation delta from its bind pose. Arms: swung from the biker's A-pose
+  direction to wherever the donor's segment points (the donor stands in a T-pose, so rotation deltas would fold the arm into
+  the body). Legs: two-bone IK to the donor's ankle path scaled by the leg reach ratio, knee facing where the donor's does,
+  because the biker's shin is twice the donor's and copying knee angles lifted the foot three times too high. Hips: the
+  donor's displacement x the same ratio. Contact phase of the walk comes out 0.342 against the skeleton's 0.346.
+* **Stride.** The biker's legs reach 1.69x further per cycle (`HERO_STRIDE_K`, leg reach ratio x model scale), so
+  `PLAYER_STRIDE_WORLD` / `PLAYER_RUN_STRIDE_WORLD` are the skeleton's times that; the enemy keeps `SKEL_STRIDE_WORLD`.
+* **Textures.** Face 64x64, jacket 128x128, rest 64x64, each 16 colours (4 bpp + palette in VRAM bank E): 12 KB, against 48 KB
+  in direct colour. The palette is a weighted k-means (count^0.5) because median cut drops the 12 blue eye texels. The meadow
+  total is 252 KB of 256 (HUD "tex"). Texture coordinates are TEXELS x 16; triangles go out in batches of 48 (geometry FIFO).
+* **Guest.** The same mesh with a teal colour multiplier (`usePalette == 2`).
