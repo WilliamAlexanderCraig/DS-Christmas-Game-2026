@@ -1,21 +1,21 @@
 #!/usr/bin/env python3
-"""bake_hero.py - bake the KayKit rig's animation clips onto the Meshy/Mixamo biker, for the DS.
+"""bake_alice.py - bake the KayKit rig's animation clips onto Alice (the Meshy/Mixamo biker), for the DS.
 
-The game plays clips by index (skelClips[]: first frame + count), so the biker is baked with the SAME 95 frames in the
+The game plays clips by index (skelClips[]: first frame + count), so Alice is baked with the SAME 95 frames in the
 SAME order as the skeleton, from the SAME clip files, and none of the animation code has to change.
 
 How a clip crosses from one rig to the other (both rigs face +Z, stand upright, left = +X):
   * torso, head, legs, feet   target world rotation = donor's world rotation DELTA from its bind pose, applied to the
                               target's bind pose. (Spine1 and Neck, which the donor lacks, take the halfway slerp.)
-  * arms (arm, forearm)       the donor stands in a T-pose and the biker in an A-pose, so rotation deltas would fold the
+  * arms (arm, forearm)       the donor stands in a T-pose and Alice in an A-pose, so rotation deltas would fold the
                               arm through the body. Instead each segment is SWUNG from its own bind direction to where the
                               donor's matching segment points, with no twist. The hand follows the forearm.
   * hips                      the donor's hip displacement x (biker leg length / donor leg length), so the feet stay planted.
   * positions                 forward kinematics: child = parent + D(parent) * (bind offset), so bone lengths never change.
-Then the usual skinning with the biker's own weights, a per-vertex upper-body mask (for the additive throw overlay) and the
+Then the usual skinning with Alice's own weights, a per-vertex upper-body mask (for the additive throw overlay) and the
 hand attachment matrix (12 x s16, the slot the crate / sword / stone hang from).
 
-    bake_hero.py MODEL.glb LAYOUT.json OUT.c [--scale S] [--tex direct|pal16] [--sheet out.png]
+    bake_alice.py MODEL.glb LAYOUT.json OUT.c [--scale S] [--tex direct|pal16] [--sheet out.png]
 """
 import argparse, json, os, sys
 import numpy as np
@@ -41,7 +41,7 @@ CLIPS = [
     ("RUN", "MovementBasic", "Running_A", 16, True, None, None, ""),
 ]
 
-# biker joint -> how it is driven
+# Alice joint -> how it is driven
 UPPER = {"Spine", "Spine1", "Spine2", "Neck", "Head", "HeadTop_End", "headfront", "LeftShoulder", "RightShoulder",
          "LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand"}
 
@@ -96,7 +96,7 @@ class Donor:
 
 
 class Hero:
-    """The biker's skeleton: bind world matrices, inverse binds, hierarchy, per-vertex skin."""
+    """Alice's skeleton: bind world matrices, inverse binds, hierarchy, per-vertex skin."""
     def __init__(self, path, first):
         js, b = R.read_glb(path)
         self.js = js
@@ -143,7 +143,7 @@ class Hero:
 
 
 def retarget(H, D, dpose, dbind):
-    """World rotation deltas + joint positions of the biker for one donor pose."""
+    """World rotation deltas + joint positions of Alice for one donor pose."""
     dw = lambda nm: dpose[nm]
     delta = lambda nm: dw(nm)[:3, :3] @ np.linalg.inv(dbind[nm][:3, :3])
     pos = lambda nm: dw(nm)[:3, 3]
@@ -293,7 +293,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("model"); ap.add_argument("layout"); ap.add_argument("out")
     ap.add_argument("--scale", type=float, default=0.0, help="model units per biker metre (0 = match the skeleton's height)")
-    ap.add_argument("--name", default="hero")
+    ap.add_argument("--name", default="alice")
     ap.add_argument("--tex", default="direct", choices=["direct", "pal16"])
     ap.add_argument("--sheet", default="")
     ap.add_argument("--skel-height", type=float, default=2.1767)
@@ -317,7 +317,7 @@ def main():
     hgt = H.pos[:, 1].max() - H.pos[:, 1].min()
     scale = args.scale or args.skel_height / hgt
     cx = np.array([0.0, 0.0, H.t("Hips")[2]])                  # centre on the hips (the skeleton's origin is its hips)
-    print(f"biker height {hgt:.3f} m -> model scale {scale:.3f} (model height {hgt * scale:.3f}, skeleton {args.skel_height})")
+    print(f"Alice height {hgt:.3f} m -> model scale {scale:.3f} (model height {hgt * scale:.3f}, skeleton {args.skel_height})")
     reach = ((H.t("LeftFoot") - H.t("LeftUpLeg"))[1]) / ((donor.bind["foot.l"][1, 3] - donor.bind["upperleg.l"][1, 3]))
     print(f"leg reach ratio (biker / donor, thigh joint to ankle) {reach:.3f}; stride factor k = {reach * scale:.3f}")
 
@@ -337,7 +337,7 @@ def main():
             Dm, tn = retarget(H, None, dp, donor.bind)
             sk = H.skin(Dm, tn)[first]
             frames.append((sk - cx) * scale)
-            # the hand slot: the donor's slot axes, at the biker's hand + the donor's own palm offset
+            # the hand slot: the donor's slot axes, at Alice's hand + the donor's own palm offset
             sl = dp["handslot.l"]; hd = dp["hand.l"]
             axes = sl[:3, :3] / np.linalg.norm(sl[:3, :3], axis=0, keepdims=True)
             hp = (tn[H.n["LeftHand"]] - cx) * scale + (sl[:3, 3] - hd[:3, 3])
@@ -373,7 +373,7 @@ def main():
         parts.append((T, F[tris], t16, img))
 
     with open(args.out, "w") as f:
-        f.write(f"#include <nds.h>\n/* generated by tools/bake_hero.py: {os.path.basename(args.model)} driven by the KayKit clips */\n")
+        f.write(f"#include <nds.h>\n/* generated by tools/bake_alice.py: {os.path.basename(args.model)} driven by the KayKit clips */\n")
         f.write(f"const int {name}_NVERT = {nv};\nconst int {name}_NFRAME = {len(frames)};\n")
         f.write(f"const s16 {name}_frames[{len(frames)}][{nv}][3] = {{\n")
         for fr in frames:

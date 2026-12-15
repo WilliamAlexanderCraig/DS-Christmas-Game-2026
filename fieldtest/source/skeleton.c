@@ -26,8 +26,8 @@
 #include <string.h>
 #include "skeleton.h"
 #include "skeleton_data.h"
-#ifdef HERO_BIKER
-#include "hero_data.h"
+#ifdef PLAYER_ALICE
+#include "alice_data.h"
 #endif
 
 extern const signed char skeleton_frames_bin[];
@@ -48,22 +48,22 @@ extern const unsigned char skeleton_mask_bin[];
 #define SKEL_CULL POLY_CULL_BACK   /* the bake orients every triangle outward and strips keep that winding */
 #endif
 
-/* Which character a draw / hand / pose call is about. The red enemy is always the skeleton; the players are the biker when
-   HERO_BIKER is on (tools/bake_hero.py: the SAME clips and frame numbers, retargeted onto the biker's rig, so the
+/* Which character a draw / hand / pose call is about. The red enemy is always the skeleton; the players are Alice when
+   PLAYER_ALICE is on (tools/bake_alice.py: the SAME clips and frame numbers, retargeted onto Alice's rig, so the
    animation code and the network packets do not know the difference). The pose arrays differ in length, so everything
    that reads them goes through these four variables, set by selectModel() at the top of every call. */
 static const s16 *mFrames = 0, *mHand = 0;
 static const u8 *mMask = 0;
-static int mCoords = NCOORD, mHero = 0, snapHero = 0;
+static int mCoords = NCOORD, mAlice = 0, snapAlice = 0;
 static int usePalette;                            /* the palette the next skelDrawMix() uses: 0 = the original colours, 1..2 = see below */
 static void selectModel(void) {
-#ifdef HERO_BIKER
-    mHero = (usePalette != 1);
+#ifdef PLAYER_ALICE
+    mAlice = (usePalette != 1);
 #else
-    mHero = 0;
+    mAlice = 0;
 #endif
-#ifdef HERO_BIKER
-    if (mHero) { mFrames = &hero_frames[0][0][0]; mHand = &hero_hand[0][0]; mMask = hero_mask; mCoords = hero_NVERT * 3; return; }
+#ifdef PLAYER_ALICE
+    if (mAlice) { mFrames = &alice_frames[0][0][0]; mHand = &alice_hand[0][0]; mMask = alice_mask; mCoords = alice_NVERT * 3; return; }
 #endif
     mFrames = FRAMES; mHand = HAND; mMask = MASK; mCoords = NCOORD;
 }
@@ -130,12 +130,12 @@ void skelClipPose(SkelPose *o, int clip, float phase, int w) {
 static s16 posbuf[NCOORD];      /* the pose drawn last */
 static s16 snapbuf[NCOORD];     /* frozen copy of an earlier pose */
 static s16 lastHand[12], snapHand[12];
-static int have, haveSnap, fadeW, lastHero;
+static int have, haveSnap, fadeW, lastAlice;
 
 void skelFreeze(void) {
     if (!have) return;
     memcpy(snapbuf, posbuf, sizeof(posbuf));
-    snapHero = lastHero;
+    snapAlice = lastAlice;
     memcpy(snapHand, lastHand, sizeof(lastHand));
     haveSnap = 1;
 }
@@ -195,13 +195,13 @@ static void buildPose(const SkelMix *m) {
             }
         }
     }
-    if (fadeW && snapHero == mHero) {               /* dissolve from the frozen pose (only if it was the same character) */
+    if (fadeW && snapAlice == mAlice) {               /* dissolve from the frozen pose (only if it was the same character) */
         int keep = 4096 - fadeW;
         for (int i = 0; i < nc; i++)
             posbuf[i] = (s16)((posbuf[i] * keep + snapbuf[i] * fadeW) >> 12);
     }
     have = 1;
-    lastHero = mHero;
+    lastAlice = mAlice;
 }
 
 /*--- hand attachment ---------------------------------------------------------
@@ -225,36 +225,36 @@ void skelHandMix(const SkelMix *m, m4x3 *out) {
             if (ovl.lerp) o += ((HANDS[ovl.b * 12 + i] - o) * ovl.lerp) >> 12;
             acc += ((o - HANDS[ovlRef * 12 + i]) * ovlW) >> 12;
         }
-        if (fadeW && snapHero == mHero) acc = (acc * (4096 - fadeW) + snapHand[i] * fadeW) >> 12;
+        if (fadeW && snapAlice == mAlice) acc = (acc * (4096 - fadeW) + snapHand[i] * fadeW) >> 12;
         lastHand[i] = (s16)acc;
         out->m[i] = acc;
     }
 }
 
-#ifdef HERO_BIKER
-/*--- the biker ------------------------------------------------------------------------------------------------------
+#ifdef PLAYER_ALICE
+/*--- Alice ------------------------------------------------------------------------------------------------------
    390 triangles in three parts (face / jacket / rest), each with its own 16-colour texture (4 bpp + a 16-entry palette in
    VRAM bank E: 12 KB for all three, against 48 KB in direct colour). Triangles go out in batches: one glBegin for all of
    them overruns the 6144-word geometry FIFO and the tail silently vanishes. Texture coordinates are TEXELS x 16. */
-static int heroTex[3] = { -1, -1, -1 };
-#define HERO_BATCH 48
+static int aliceTex[3] = { -1, -1, -1 };
+#define ALICE_BATCH 48
 
-void skelHeroInit(void) {
-    heroBytes = 0;
-    glGenTextures(3, heroTex);
+void skelAliceInit(void) {
+    aliceBytes = 0;
+    glGenTextures(3, aliceTex);
     for (int g = 0; g < 3; g++) {
-        const int T = g == 0 ? hero_TEX0 : g == 1 ? hero_TEX1 : hero_TEX2;
-        const u16 *tex = g == 0 ? hero_tex0 : g == 1 ? hero_tex1 : hero_tex2;
-        const u16 *pal = g == 0 ? hero_pal0 : g == 1 ? hero_pal1 : hero_pal2;
-        glBindTexture(0, heroTex[g]);
+        const int T = g == 0 ? alice_TEX0 : g == 1 ? alice_TEX1 : alice_TEX2;
+        const u16 *tex = g == 0 ? alice_tex0 : g == 1 ? alice_tex1 : alice_tex2;
+        const u16 *pal = g == 0 ? alice_pal0 : g == 1 ? alice_pal1 : alice_pal2;
+        glBindTexture(0, aliceTex[g]);
         glTexImage2D(0, 0, GL_RGB16, T == 64 ? TEXTURE_SIZE_64 : TEXTURE_SIZE_128, T == 64 ? TEXTURE_SIZE_64 : TEXTURE_SIZE_128, 0, TEXGEN_TEXCOORD, tex);
         glColorTableEXT(0, 0, 16, 0, 0, pal);
-        heroBytes += T * T / 2 + 32;
+        aliceBytes += T * T / 2 + 32;
     }
     glBindTexture(0, 0);
 }
 
-static void drawHero(void) {
+static void drawAlice(void) {
     /* colour: white keeps the painted texture as is; the guest's teal multiplies it. tint (256 = unchanged) scales either. */
     int r = 31, g = 31, b = 31;
     if (usePalette == 2) { r = 17; g = 31; b = 30; }
@@ -264,13 +264,13 @@ static void drawHero(void) {
     if (b > 31) b = 31;
     glPolyFmt(POLY_ALPHA(31) | SKEL_CULL | POLY_ID(0));
     for (int part = 0; part < 3; part++) {
-        const int n = part == 0 ? hero_N0 : part == 1 ? hero_N1 : hero_N2;
-        const s16 *tri = part == 0 ? &hero_tri0[0][0] : part == 1 ? &hero_tri1[0][0] : &hero_tri2[0][0];
-        const s16 *tuv = part == 0 ? &hero_tuv0[0][0] : part == 1 ? &hero_tuv1[0][0] : &hero_tuv2[0][0];
-        glBindTexture(0, heroTex[part]);
+        const int n = part == 0 ? alice_N0 : part == 1 ? alice_N1 : alice_N2;
+        const s16 *tri = part == 0 ? &alice_tri0[0][0] : part == 1 ? &alice_tri1[0][0] : &alice_tri2[0][0];
+        const s16 *tuv = part == 0 ? &alice_tuv0[0][0] : part == 1 ? &alice_tuv1[0][0] : &alice_tuv2[0][0];
+        glBindTexture(0, aliceTex[part]);
         glColor(RGB15(r, g, b));
-        for (int i0 = 0; i0 < n; i0 += HERO_BATCH) {
-            const int i1 = i0 + HERO_BATCH < n ? i0 + HERO_BATCH : n;
+        for (int i0 = 0; i0 < n; i0 += ALICE_BATCH) {
+            const int i1 = i0 + ALICE_BATCH < n ? i0 + ALICE_BATCH : n;
             glBegin(GL_TRIANGLES);
             for (int i = i0; i < i1; i++)
                 for (int k = 0; k < 3; k++) {
@@ -288,7 +288,7 @@ static void drawHero(void) {
 /*--- drawing ------------------------------------------------------------------*/
 /* where the time goes, for the HUD: 16-bit deltas of TIMER0 (32.7 kHz), accumulated until main reads them */
 u32 skelProfBuild, skelProfSubmit;
-u32 heroBytes;                      /* texture VRAM the biker holds (palette textures + their palettes), added to the HUD's total */
+u32 aliceBytes;                      /* texture VRAM Alice holds (palette textures + their palettes), added to the HUD's total */
 
 void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
     tintR = tr; tintG = tg; tintB = tb;
@@ -297,9 +297,9 @@ void skelDrawMix(const SkelMix *m, int tr, int tg, int tb) {
     u16 t1 = TIMER_DATA(0);
     skelProfBuild += (u16)(t1 - t0);
 
-#ifdef HERO_BIKER
-    if (mHero) {                                      /* the biker: textured triangles, three small palette textures */
-        drawHero();
+#ifdef PLAYER_ALICE
+    if (mAlice) {                                      /* Alice: textured triangles, three small palette textures */
+        drawAlice();
         tintR = tintG = tintB = 256;
         skelProfSubmit += (u16)(TIMER_DATA(0) - t1);
         return;

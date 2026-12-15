@@ -66,10 +66,25 @@
 #define INTERACT_R   0.95f     /* shared by the prompt and the action */
 /* where the crate's centre sits in the HAND's own axes (model units; the crate
    is 0.4 across, so half = 0.2). frame-0 axes: x = up/back, y = forward,
-   z = outward. Inward by ~half a crate puts the glove on the crate's side face. */
+   z = outward. Inward by ~half a crate puts the glove on the crate's side face.
+   The skeleton's glove is small and the slot sits in it; Alice's fist is a little OUTSIDE its slot (measured from the baked
+   hand vertices over the clips: centre about (0.01, 0.03, 0.07) in slot axes), so Alice's offsets are expressed from
+   that fist, burying it ~0.05 into the crate's side face: FIST_* is where the fist is, HELD_OFF_* where the crate's centre is. */
+#ifdef PLAYER_ALICE
+#define FIST_X      ( 0.01f)
+#define FIST_Y      ( 0.03f)
+#define FIST_Z      ( 0.07f)
+#define HELD_OFF_X  (FIST_X)
+#define HELD_OFF_Y  (FIST_Y + 0.07f)
+#define HELD_OFF_Z  (FIST_Z - 0.15f)
+#else
+#define FIST_X      (-0.10f)
+#define FIST_Y      ( 0.14f)
+#define FIST_Z      (-0.19f)
 #define HELD_OFF_X  (-0.10f)
 #define HELD_OFF_Y  ( 0.14f)
 #define HELD_OFF_Z  (-0.19f)
+#endif
 #define ITEM_HALF    0.16f     /* half the crate's size, for resting on ground */
 
 /* ---- world -------------------------------------------------------------------
@@ -1593,12 +1608,28 @@ static void drawCharacter(float x, float y, float z, int yaw, const SkelMix *mix
         skelHandMix(mix, &hm);
         glPushMatrix();
         glMultMatrix4x3(&hm);
+#ifdef PLAYER_ALICE
+        /* the fist holds the middle of the grip (the sword's local y = -0.10): move the origin there, and lift the blade up and
+           forward in the hand's x-y plane (x = up in the idle pose, y = forward) */
+#ifndef SWORD_HAND_RX
+#define SWORD_HAND_RX 0
+#endif
+#ifndef SWORD_HAND_RZ
+#define SWORD_HAND_RZ (-6000)
+#endif
+        glTranslatef(FIST_X, FIST_Y, FIST_Z);
+        glRotateZi(SWORD_HAND_RZ);
+        glRotateXi(SWORD_HAND_RX);
+        glScalef(1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE);
+        glTranslatef(0.0f, 0.10f, 0.0f);
+#else
         glTranslatef(HELD_OFF_X, HELD_OFF_Y + 0.02f, HELD_OFF_Z);
 #ifndef SWORD_HAND_RX
 #define SWORD_HAND_RX (-2500)                   /* the blade hangs along the arm, tip toward the ground; the swing lifts it */
 #endif
         glRotateXi(SWORD_HAND_RX);
         glScalef(1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE);
+#endif
         drawSwordMesh();
         glPopMatrix(1);
     }
@@ -2840,8 +2871,8 @@ static void loadScene(int id, float ax, float az, int ayaw) {
     if (held) itemScene = id;                                /* a carried crate comes with you */
     glResetTextures();                                       /* free every texture and palette ... */
     texBytes = 0;
-#ifdef HERO_BIKER
-    skelHeroInit(); texBytes += heroBytes;                   /* the biker's three textures are in every scene */
+#ifdef PLAYER_ALICE
+    skelAliceInit(); texBytes += aliceBytes;                   /* Alice's three textures are in every scene */
 #endif
     scene = id; sceneLive = 1;
     if (id == SC_MEADOW) { npcInit(); waterInit(); grassInit(0); treeInit(0); buildMeadow(); }     /* ... and upload only this scene's */
@@ -2992,7 +3023,7 @@ int main(void) {
     videoSetMode(MODE_0_3D);
     vramSetBankA(VRAM_A_TEXTURE);
     vramSetBankB(VRAM_B_TEXTURE);       /* A (128 KB) is the girl's texture; B holds the water frames */
-    vramSetBankE(VRAM_E_TEX_PALETTE);   /* the biker's three 16-colour textures keep their palettes here */
+    vramSetBankE(VRAM_E_TEX_PALETTE);   /* Alice's three 16-colour textures keep their palettes here */
 
     glInit();
     skelInit();
@@ -3066,6 +3097,12 @@ int main(void) {
 #endif
 #ifdef SCRIPT_HOLD
             if (frame < 5) held = 1;                              /* grab it once, so it can be thrown */
+#endif
+#ifdef SCRIPT_HOLD_SWORD
+            if (frame < 5) { held = 0; pieceState = 0; swordState = 1; swordScene = scene; }     /* test: the sword in hand */
+#endif
+#ifdef SCRIPT_HOLD_STONE
+            if (frame < 5) { held = 0; swordState = 0; pieceState = 1; pieceScene = scene; }     /* test: the rune stone in hand */
 #endif
 #ifdef SCRIPT_MP_HOST
             if (frame == 3) mpBegin(NET_ROLE_HOST, nifiLink());
