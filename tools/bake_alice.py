@@ -218,6 +218,34 @@ def retarget(H, D, dpose, dbind):
     return Dm, tnow
 
 
+def apply_pose(H, pose):
+    """The pose editor's JSON (docs/poser, 'alice-pose') -> (D, tnow) in the form Hero.skin() takes: per-joint WORLD rotation deltas
+    from the bind pose, and joint positions. The editor stores per-bone LOCAL delta quaternions (x y z w) applied on the bind local
+    rotation, plus a hips offset in metres; bones are rigid (translations never change except the hips), so this is plain FK on
+    the scale-free bind rotations. docs/poser/poser.js does the same arithmetic in three.js; tools/check_pose_parity.py checks
+    that the two give the same vertices."""
+    n = len(H.names)
+    Rb = np.zeros((n, 3, 3)); tb = H.W[:, :3, 3].copy()
+    for k in range(n):
+        M = H.W[k, :3, :3]
+        Rb[k] = M / np.linalg.norm(M, axis=0, keepdims=True)
+    Rn = np.zeros((n, 3, 3)); tn = np.zeros((n, 3)); D = []
+    for k in range(n):
+        p = H.jparent[k]
+        Rl = Rb[k] if p < 0 else Rb[p].T @ Rb[k]
+        tl = tb[k] if p < 0 else Rb[p].T @ (tb[k] - tb[p])
+        q = pose.get("rot", {}).get(H.names[k])
+        dq = Rot.from_quat(q).as_matrix() if q else np.eye(3)
+        if p < 0:
+            Rn[k] = Rl @ dq
+            tn[k] = tl + np.array(pose.get("hips", [0, 0, 0]), float)
+        else:
+            Rn[k] = Rn[p] @ Rl @ dq
+            tn[k] = tn[p] + Rn[p] @ tl
+        D.append(Rn[k] @ Rb[k].T)
+    return D, tn
+
+
 def gait(H, donor, tracks, dur, scale, samples=240):
     """stride (model units per cycle, from the PLANTED foot) and the right-foot contact phase, as clip_gait.py measures them."""
     zr, ys, zs = [], {"L": [], "R": []}, {"L": [], "R": []}
