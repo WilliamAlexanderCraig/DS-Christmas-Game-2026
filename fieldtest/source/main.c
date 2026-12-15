@@ -35,6 +35,7 @@
 #include "peer.h"
 #include "nifi.h"
 #include "gait.h"
+#include "bike.h"
 
 /* ---- tuning ------------------------------------------------------------------*/
 #define GRAVITY      0.0075f
@@ -55,6 +56,19 @@
 #endif
 #define CAM_TURN     300     /* camera orbit: 300 units/frame ~ 200 deg/s */
 #define FACE_TURN    819     /* character turn: 819 units/frame ~ 540 deg/s (3x the old 180) */
+/* the motorbike: A to jump still works, B gets on and off. Left/right steer, up is the throttle, down the brake (the walking
+   scheme, where left/right orbit the camera, is replaced while riding: the camera follows the bike). */
+#define BIKE_SPEED    0.115f  /* units per frame at full throttle: 6.9 u/s = 2.3x the sprint, 3.8x the walk */
+#define BIKE_ACCEL    0.0030f /* ~0.6 s to full speed */
+#define BIKE_BRAKE    0.0070f
+#define BIKE_COAST    0.0010f /* friction with the throttle released */
+#define BIKE_TURN_LO  170     /* steering, units per frame (32768 = 360 deg): at full speed ... */
+#define BIKE_TURN_HI  560     /* ... and nearly standing still */
+#define BIKE_LEAN_MAX 2400    /* lean into a corner, units (~26 deg) */
+#define BIKE_HALF     0.62f   /* the bike is 1.9 long: its nose and tail are tested against the world too, this far from the middle */
+#define BIKE_REACH    1.25f   /* B gets you on from this far from the middle of the bike */
+#define BIKE_RIDER_Y  0.30f   /* where the rider sits: up from the ground, and back from the middle (placeholder pose, see drawRider) */
+#define BIKE_RIDER_Z  (-0.12f)
 #define PLAYER_R     0.22f
 #define PLAYER_H     1.5f     /* collision height (the head is wider than it is tall) */
 #define STEP_UP      0.18f    /* walk up a lip this high without jumping */
@@ -413,6 +427,29 @@ static Portal portal;                            /* this scene's doorway: trigge
 static float spawnX, spawnZ; static int spawnYaw;
 static float boundsX0, boundsX1, boundsZ0, boundsZ1;       /* the walkable rectangle (the fuzzer drops the player in it) */
 static int itemScene = SC_MEADOW;                /* which scene the crate is in (carried = wherever you are) */
+
+/* ---- the motorbike: parked somewhere in a scene, or ridden (then it IS the player's position) ---- */
+static int   riding;                             /* 1 while on the bike */
+static int   bikeScene = SC_MEADOW, bikePlaced;  /* which scene it is parked in; bikePlaced: its home spot has been chosen */
+static float bkx, bkz, bky;                      /* parked position (feet height bky) */
+static int   bkyaw;                              /* parked heading, game yaw units */
+static float bikeSpd;                            /* units per frame along the heading */
+static int   bikeLean;                           /* roll into the corner, units */
+static int   bikeSteer;                          /* -1 left, 0, +1 right: for the lean */
+
+/* Park the bike on the first clear spot at or near (hx, hz): the middle and both ends must be free of solids. */
+static void bikePlaceNear(float hx, float hz, int yaw) {
+    const float c = (float)cosLerp(yaw) / 4096.0f * BIKE_HALF, sn = (float)sinLerp(yaw) / 4096.0f * BIKE_HALF;
+    for (int ring = 0; ring <= 8; ring++) {
+        for (int k = 0; k < (ring ? 8 : 1); k++) {
+            float x = hx + ring * 0.5f * (float)cosLerp(k * 4096) / 4096.0f, z = hz + ring * 0.5f * (float)sinLerp(k * 4096) / 4096.0f;
+            buildNear(x, z);
+            if (hitAny(x, 0.0f, z) || hitAny(x + c, STEP_UP + 0.02f, z + sn) || hitAny(x - c, STEP_UP + 0.02f, z - sn)) continue;
+            bkx = x; bkz = z; bky = 0.0f; bkyaw = yaw; return;
+        }
+    }
+    bkx = hx; bkz = hz; bky = 0.0f; bkyaw = yaw;
+}
 #define itemHere()  (held || itemScene == scene)
 
 /* ---- the sword and the rune stone: the meadow's little quest -------------------------------------------
@@ -494,6 +531,10 @@ static void say(const char *s, int frames) {
 
 static int spawnSide;                    /* multiplayer: the client stands 0.8 beside the host, not inside him */
 static void respawn(void) {
+    if (riding) {                                       /* a fall or a defeat parks the bike near the start */
+        riding = 0; bikeSpd = 0.0f; bikeLean = 0; bikeScene = scene;
+        bikePlaceNear(spawnX + 1.8f, spawnZ + 1.8f, 8192);
+    }
     px = spawnX; py = 0.0f; pz = spawnZ + (spawnSide ? 0.8f : 0.0f);
     vy = 0.0f; yawI = spawnYaw; faceTarget = spawnYaw; grounded = 1; jumpsLeft = 2;    /* facing into the scene */
     hp = MAX_HP; invuln = 60; standBox = -1;
@@ -647,9 +688,17 @@ static void animUpdate(int jumpedNow, int airNow) {
 /* one horizontal step, on one axis, against every solid. If something is in the way and
    it is only a lip (<= STEP_UP when standing, <= AIR_STEP when a jump just misses a top),
    climb it; otherwise stop. Axes are done separately so you slide along walls. */
+/* the bike is 1.9 long and the player only 0.44 wide: while riding, the nose and the tail must not poke into a wall either.
+   Probed a step-height up, so a low lip (which the middle climbs) does not stop the ends. */
+static int bikeEndsHit(float x, float z) {
+    float hx = (float)cosLerp(yawI) / 4096.0f * BIKE_HALF, hz = (float)sinLerp(yawI) / 4096.0f * BIKE_HALF;
+    return hitAny(x + hx, py + STEP_UP + 0.02f, z + hz) || hitAny(x - hx, py + STEP_UP + 0.02f, z - hz);
+}
+
 static void moveAxis(float dx, float dz) {
     float nx2 = px + dx, nz2 = pz + dz;
-    if (!hitAny(nx2, py, nz2)) { px = nx2; pz = nz2; return; }
+    if (!hitAny(nx2, py, nz2) && !(riding && bikeEndsHit(nx2, nz2))) { px = nx2; pz = nz2; return; }
+    if (riding && !hitAny(nx2, py, nz2)) return;   /* the nose or the tail is what is in the way: stop (the middle climbs lips below) */
 
 #ifdef SCRIPT_MUTANT      /* test: the OLD behaviour, only ground-type boxes block you in the air */
     if (!grounded) { px = nx2; pz = nz2; return; }
@@ -701,6 +750,52 @@ static void updateWorld(void) {
     else if (overlapsBox(&boxes[BX_PLAT], px, py, pz)) px += ddx;
 }
 
+/* One frame of riding: input -> throttle and steering, then the move along the heading. The heading is yawI (the bike turns,
+   the player does not strafe), the camera follows it, and a bike that hits something loses its speed. */
+static void rideStep(void) {
+    int steer = 0, throttle = 0, brake = 0;
+    if (tMoving) {                         /* touch stick: sideways steers (and keeps going), up is the throttle, down the brake */
+        if (tFaceOff == 8192) steer = 1; else if (tFaceOff == -8192) steer = -1;
+        if (tFaceOff == 16384) brake = 1; else throttle = 1;
+    } else {
+        if (keys & KEY_LEFT)  steer = -1;
+        if (keys & KEY_RIGHT) steer = 1;
+        if (keys & KEY_UP)    throttle = 1;
+        if (keys & KEY_DOWN)  brake = 1;
+    }
+    if (throttle && !brake) { bikeSpd += BIKE_ACCEL; if (bikeSpd > BIKE_SPEED) bikeSpd = BIKE_SPEED; }
+    else if (brake)         { bikeSpd -= BIKE_BRAKE; if (bikeSpd < 0.0f) bikeSpd = 0.0f; }
+    else                    { bikeSpd -= BIKE_COAST; if (bikeSpd < 0.0f) bikeSpd = 0.0f; }
+
+    /* steering: quick at a standstill, wider at speed; a bike cannot pivot on the spot, so it turns less when it is stopped */
+    const float fr = bikeSpd / BIKE_SPEED;                         /* 0..1 */
+    const int rate = (int)((float)BIKE_TURN_HI - (float)(BIKE_TURN_HI - BIKE_TURN_LO) * fr);
+    const float grip = bikeSpd >= 0.03f ? 1.0f : 0.3f + 0.7f * (bikeSpd / 0.03f);
+    yawI = (yawI + steer * (int)((float)rate * grip)) & 32767;
+    faceTarget = yawI;
+    bikeSteer = steer;
+    {   int want = (int)((float)(steer * BIKE_LEAN_MAX) * fr);
+        bikeLean += (want - bikeLean) >> 2;
+        if (steer == 0 && bikeLean > -40 && bikeLean < 40) bikeLean = 0;   /* >> 2 never quite reaches zero */
+    }
+
+    /* the camera swings in behind the bike (the walking scheme's left/right camera orbit is off while riding) */
+    if (bikeSpd > 0.01f) {
+        int d = (int)((yawI - camYawGoal + 16384) & 32767) - 16384;
+        camYawGoal = (camYawGoal + (d >> 4)) & 32767;
+    }
+
+    if (bikeSpd > 0.0f) {
+        const float ox = px, oz = pz;
+        const float fx = (float)cosLerp(yawI) / 4096.0f * bikeSpd, fz = (float)sinLerp(yawI) / 4096.0f * bikeSpd;
+        moveAxis(fx, 0.0f);
+        moveAxis(0.0f, fz);
+        const float got = (px - ox) * (px - ox) + (pz - oz) * (pz - oz), want = bikeSpd * bikeSpd;
+        if (got < want * 0.16f)      bikeSpd = 0.0f;               /* ran into it: stop dead */
+        else if (got < want * 0.64f) bikeSpd *= 0.6f;              /* glancing: scrub speed (the axes slid along it) */
+    }
+}
+
 static void updatePlayer(void) {
     int jumpedNow = 0, landedNow = 0;
     float oldX = px, oldZ = pz;
@@ -711,8 +806,10 @@ static void updatePlayer(void) {
 
     /* LEFT/RIGHT orbit the camera; the character turns to face its movement.
        Nothing spins the world unless you ask it to. */
-    if (keys & KEY_LEFT)  camYawGoal = (camYawGoal - CAM_TURN) & 32767;
-    if (keys & KEY_RIGHT) camYawGoal = (camYawGoal + CAM_TURN) & 32767;
+    if (!riding) {
+        if (keys & KEY_LEFT)  camYawGoal = (camYawGoal - CAM_TURN) & 32767;
+        if (keys & KEY_RIGHT) camYawGoal = (camYawGoal + CAM_TURN) & 32767;
+    }
     {   /* lerp the view yaw toward the goal along the SHORTER way round (units wrap at 32768) */
         int d = (int)((camYawGoal - camYawI + 16384) & 32767) - 16384;
         int step = d >> CAM_YAW_LERP_SHIFT;
@@ -726,7 +823,9 @@ static void updatePlayer(void) {
     int moving = 0;
     float dirX = 0.0f, dirZ = 0.0f;
 
-    if (tMoving) {
+    if (riding) {
+        rideStep();
+    } else if (tMoving) {
         dirX = tMoveX; dirZ = tMoveZ; moving = 1;
         faceTarget = (camYawI + tFaceOff) & 32767;
     } else if (keys & KEY_UP) {
@@ -739,8 +838,10 @@ static void updatePlayer(void) {
 
     /* sprint: hold Y (or the touch latch) while moving. Speed and the run cross-fade share
        sprintBlend, so they ease in and out together instead of snapping */
-    animSprint(&pa, moving && ((keys & KEY_Y) || sprintLatch));
-    if (moving) {
+    animSprint(&pa, !riding && moving && ((keys & KEY_Y) || sprintLatch));
+    if (riding) {
+        stillFrames = 0;
+    } else if (moving) {
         stillFrames = 0;
         if (sprintLatch) latchMoved = 1;
     } else if (++stillFrames > 40 && latchMoved) {     /* ran, then stopped: the latch lets go. (Tapping [Y] while */
@@ -748,7 +849,7 @@ static void updatePlayer(void) {
     }
     const float spd = WALK_SPEED + (SPRINT_SPEED - WALK_SPEED) * (float)pa.sprintBlend / 4096.0f;
 
-    if (moving) {
+    if (moving && !riding) {
         moveAxis(dirX * spd, 0.0f);
         moveAxis(0.0f, dirZ * spd);
     }
@@ -756,7 +857,7 @@ static void updatePlayer(void) {
     /* turn towards the movement direction at a FIXED rate (no proportional
        term, so it can neither whirl nor stall), and keep turning after the
        stick is released so the character never freezes half-way round */
-    {
+    if (!riding) {
         int dy = (faceTarget - yawI + 32768) & 32767;
         if (dy > 16384) dy -= 32768;
         if (dy > FACE_TURN)       yawI += FACE_TURN;
@@ -813,6 +914,7 @@ static void updatePlayer(void) {
     float dx = px - oldX, dz = pz - oldZ;
     float ax = dx < 0 ? -dx : dx, az = dz < 0 ? -dz : dz;
     float dist = (ax > az) ? ax + 0.4142f * az : az + 0.4142f * ax;
+    if (riding) dist = 0.0f;                  /* the legs do not walk the bike along */
     animGait(&pa, dist, dist > 0.0002f, PLAYER_STRIDE_WORLD, PLAYER_RUN_STRIDE_WORLD);
 
     animUpdate(jumpedNow, !landedNow);
@@ -1273,7 +1375,7 @@ static void releaseCrate(void) {
 /* What would B do right now? The on-screen prompt and the action both ask this one
    function, so they can never disagree about the radius (a prompt that promises an
    action that then does nothing was an earlier bug). The nearest thing in range wins. */
-enum { IT_NONE, IT_CRATE, IT_DOOR, IT_VILLAGER, IT_SHRINE, IT_SWORD, IT_PIECE, IT_MANTLE };
+enum { IT_NONE, IT_CRATE, IT_DOOR, IT_VILLAGER, IT_SHRINE, IT_SWORD, IT_PIECE, IT_MANTLE, IT_BIKE };
 #define DOOR_REACH     1.5f      /* measured to a point just in front of the door */
 #define VILLAGER_REACH 1.6f
 static int nearMantle(void) { return inMeadow() && dist2(px, pz, MANTLE_X, MANTLE_Z) < MANTLE_REACH * MANTLE_REACH; }
@@ -1281,6 +1383,7 @@ static int nearMantle(void) { return inMeadow() && dist2(px, pz, MANTLE_X, MANTL
 static int interactTarget(void) {
     float best = 1e9f, d;
     int tgt = IT_NONE;
+    if (riding) return IT_NONE;
     d = dist2(px, pz, ix, iz);
     if (itemHere() && d < INTERACT_R * INTERACT_R && d < best) { best = d; tgt = IT_CRATE; }
     if (swordState == 0 && swordScene == scene) {     /* the sword and the stone can be dropped in any scene */
@@ -1290,6 +1393,10 @@ static int interactTarget(void) {
     if (pieceState == 0 && pieceScene == scene) {
         d = dist2(px, pz, pcx, pcz);
         if (d < INTERACT_R * INTERACT_R && d < best) { best = d; tgt = IT_PIECE; }
+    }
+    if (bikeScene == scene) {                         /* the bike can be left anywhere */
+        d = dist2(px, pz, bkx, bkz);
+        if (d < BIKE_REACH * BIKE_REACH && d < best) { best = d; tgt = IT_BIKE; }
     }
     if (!inMeadow()) return tgt;                      /* the door, the villager, the shrine and the mantle are in the meadow */
     if (pieceState == 1 && nearMantle()) { d = dist2(px, pz, MANTLE_X, MANTLE_Z); if (d < best) { best = d; tgt = IT_MANTLE; } }
@@ -1333,7 +1440,34 @@ static void setOnMantle(void) {
     } else say("the stone is already set", 60);
 }
 
+static void mountBike(void) {
+    riding = 1; bikeScene = scene;
+    px = bkx; pz = bkz; py = bky; vy = 0.0f; grounded = 1;
+    yawI = faceTarget = bkyaw; bikeSpd = 0.0f; bikeLean = 0; bikeSteer = 0;
+    sprintLatch = 0; latchMoved = 0;
+    say("riding: up go, left/right steer, B off", 130);
+}
+
+/* Get off to the side (the left first, then the right, behind, in front): the bike stays where it stopped. The player never
+   ends up inside a solid; if all four spots are blocked, B does nothing. */
+static void dismountBike(void) {
+    if (!grounded) { say("land first", 40); return; }
+    const float c = (float)cosLerp(yawI) / 4096.0f, sn = (float)sinLerp(yawI) / 4096.0f;
+    const float cand[4][2] = { { sn * 0.95f, -c * 0.95f }, { -sn * 0.95f, c * 0.95f }, { -c * 1.4f, -sn * 1.4f }, { c * 1.4f, sn * 1.4f } };
+    for (int i = 0; i < 4; i++) {
+        float x = px + cand[i][0], z = pz + cand[i][1];
+        if (hitAny(x, py, z)) continue;
+        bkx = px; bkz = pz; bky = py; bkyaw = yawI; bikeScene = scene;
+        riding = 0; bikeSpd = 0.0f; bikeLean = 0; bikeSteer = 0;
+        px = x; pz = z;
+        faceTarget = yawI;
+        return;
+    }
+    say("no room to get off", 60);
+}
+
 static void doUse(void) {
+    if (riding) { dismountBike(); return; }
     if (held) {                             /* start the throw: the crate leaves on THROW_RELEASE_FRAME */
         if (!pa.throwing) animStartSwing(&pa);
         return;
@@ -1356,6 +1490,9 @@ static void doUse(void) {
     case IT_CRATE:
         held = 1;
         say("picked up - B to throw", 80);
+        break;
+    case IT_BIKE:
+        mountBike();
         break;
     case IT_SWORD:
         swordState = 1; swordScene = scene;
@@ -1440,7 +1577,7 @@ static void resolveAttack(void) {
 }
 
 static void doAttack(void) {
-    if (pa.throwing) return;                /* a swing or throw is already under way */
+    if (riding || pa.throwing) return;                /* a swing or throw is already under way */
     animStartSwing(&pa); attackPending = 1; attackIsSword = (swordState == 1);
 }
 
@@ -2042,6 +2179,7 @@ static void mpTick(void) {
         if (pa.throwing && attackPending) fl |= NET_F_ATTACK;
         if (held)               fl |= NET_F_CARRY;
         if (hp <= 0)            fl |= NET_F_DEAD;
+        if (riding)             fl |= NET_F_RIDE;
         if (pa.moved)           fl |= NET_F_MOVING;
         netSetMe(&mpNet, (int)(px * 256.0f), (int)(pz * 256.0f), (int)(py * 256.0f), yawI,
                  (int)(animGaitPhase(&pa) * 4096.0f) & 4095, fl, (int)(pa.idlePh * 64.0f) & 63);
@@ -2149,6 +2287,9 @@ static void updateGuest(int nowMs) {
     int gz8 = (int)(pz * 256.0f) + sinLerp(a) / 8;
     peerSetTarget(&guest, gx8, gz8, 0, (a + 8192) & 32767, (frame * 40) & 4095, NET_F_GROUND | NET_F_MOVING, nowMs);
     guestFlags = NET_F_MOVING;
+#ifdef SCRIPT_MPGHOST_RIDE
+    guestFlags |= NET_F_RIDE;                               /* test: the guest is on a bike */
+#endif
     if (!guestAnimLive) { animReset(&ga); guestAnimLive = 1; guestOx = guest.x; guestOz = guest.z; }
 #else
     /* the other player is the OTHER slot: the host is player 0 and the client player 1. (This once read slot 1 on both
@@ -2181,8 +2322,37 @@ static void updateGuest(int nowMs) {
     }
 }
 
+/* ---- the bike, drawn ---------------------------------------------------------------------------------------------- */
+/* parked: side on the ground at its own heading */
+static void drawBikeParked(void) {
+    glPushMatrix();
+    glTranslatef(bkx, bky, bkz);
+    glRotateYi((8192 - bkyaw) & 32767);
+    bikeDraw();
+    glPopMatrix(1);
+}
+
+/* ridden: the bike leans into the corner and the rider sits on it. PLACEHOLDER POSE: the crouch at the start of the jump clip,
+   which bends the knees and drops the hips about as far as a seat does; the real riding pose (hands on the bars, feet on the pegs)
+   is the next task. `m` is the pose to draw, `pal` the palette the rider is drawn in. */
+static void drawRiderOn(float x, float y, float z, int yaw, int lean, int pal) {
+    SkelMix rm; rm.n = 1;
+    skelClipPose(&rm.p[0], SKEL_CLIP_JUMPSTART, 0.0f, 4096);
+    glPushMatrix();
+    glTranslatef(x, y, z);
+    glRotateYi((8192 - yaw) & 32767);
+    glRotateZi(lean);                                   /* about the heading: the whole bike and rider roll together */
+    bikeDraw();
+    glTranslatef(0.0f, BIKE_RIDER_Y, BIKE_RIDER_Z);
+    glScalef(SKEL_SCALE, SKEL_SCALE, SKEL_SCALE);
+    if (pal < 0) skelDrawMix(&rm, 256, 256, 256);
+    else         skelDrawPlayerAs(&rm, 256, 256, 256, pal, NULL, 0, 0, NULL);
+    glPopMatrix(1);
+}
+
 static void drawGuest(void) {
     if (!guest.live) return;
+    if (guestFlags & NET_F_RIDE) { drawRiderOn(guest.x, guest.y, guest.z, (int)(guest.yaw + 0.5f), 0, guestPalette); return; }
     SkelMix m;
     animBuildMix(&ga, &m);
     SkelPose tp; const SkelPose *op = NULL; int ow = 0;
@@ -2216,6 +2386,7 @@ static void drawScene(void) {
         if (inView(vnx, vnz, 0.6f)) drawVillager();
         if (inView(ex, ez, 0.6f)) drawEnemy();
     }
+    if (!riding && bikeScene == scene && inView(bkx, bkz, 1.4f)) drawBikeParked();
     if (itemHere() && inView(ix, iz, 0.4f)) drawItem();
     if (swordState == 0 && swordScene == scene && inView(swx, swz, 0.4f)) drawSwordWorld();
     if (pieceState == 0 && pieceScene == scene && inView(pcx, pcz, 0.4f)) drawCrystal(pcx, pcy, pcz, frame * 120);
@@ -2225,7 +2396,8 @@ static void drawScene(void) {
 
     profMark(PF_OTHER);
     if (guest.live && guestScene == scene && inView(guest.x, guest.z, 0.6f)) drawGuest();   /* before the player: its hand matrix stays the last built */
-    drawCharacter(px, py, pz, yawI, &curMix, 256, 256, 256);
+    if (riding) drawRiderOn(px, py, pz, yawI, bikeLean, -1);
+    else        drawCharacter(px, py, pz, yawI, &curMix, 256, 256, 256);
     profMark(PF_PLAYER);
 }
 
@@ -2311,6 +2483,7 @@ static void hudStatic(void) {
 static const char *promptText(void) {
     if (talkTimer) return talkText;
     if (msgTimer)  return msg;
+    if (riding)    return "> B: get off";
     if (held)      return "> carrying (B throws)   ";
     if (pieceState == 1) return nearMantle() ? "> B: set it in the mantle" : "> B: put the stone down";
     int t = interactTarget();
@@ -2321,6 +2494,7 @@ static const char *promptText(void) {
     }
     switch (t) {
     case IT_CRATE:    return "> B: pick up";
+    case IT_BIKE:     return "> B: ride the bike";
     case IT_SWORD:    return "> B: take the sword";
     case IT_PIECE:    return "> B: take the stone";
     case IT_MANTLE:   return "> an empty socket";
@@ -2838,9 +3012,11 @@ static void loadScene(int id, float ax, float az, int ayaw) {
     }
     if (id == SC_LEVEL) sceneVisited[SC_LEVEL] = 0;          /* a level always starts fresh, its coins all back */
     if (held) itemScene = id;                                /* a carried crate comes with you */
+    if (riding) bikeScene = id;                              /* and so does the bike you are on */
     glResetTextures();                                       /* free every texture and palette ... */
     texBytes = 0;
 #ifdef PLAYER_ALICE
+    bikeInit(); texBytes += bikeBytes;                       /* the motorbike's 16 KB: in every scene, you can ride it through a door */
     skelAliceInit(); texBytes += aliceBytes;                   /* Alice's three textures are in every scene */
 #endif
     scene = id; sceneLive = 1;
@@ -2872,6 +3048,7 @@ static void loadScene(int id, float ax, float az, int ayaw) {
         }
     }
     spawnX = sceneSpawn[id][0]; spawnZ = sceneSpawn[id][1]; spawnYaw = (int)sceneSpawn[id][2];
+    if (id == SC_MEADOW && !bikePlaced) { bikePlaceNear(-2.4f, 2.6f, 8192); bikePlaced = 1; }      /* its home: beside the start, side-on to the camera */
     px = ax; pz = az; py = 0.0f; vy = 0.0f; standBox = -1; grounded = 1; jumpsLeft = 2;
     yawI = faceTarget = camYawI = camYawGoal = ayaw;
     camX = px; camY = py; camZ = pz; camDist = CAM_DIST;
@@ -3106,6 +3283,12 @@ int main(void) {
 #endif
 #ifdef SCRIPT_DOOR_AT
             if (frame == SCRIPT_DOOR_AT && doorState == 0) doorState = 1;
+#endif
+#ifdef SCRIPT_RIDE_AT                 /* test: get on the bike at this frame (the player is moved to it first) */
+            if (frame == SCRIPT_RIDE_AT && !riding) { px = bkx + 1.0f; pz = bkz; mountBike(); }
+#endif
+#ifdef SCRIPT_BIKE_STEER_FROM         /* test: hold a steering key (KEY_RIGHT) while riding */
+            if (frame >= SCRIPT_BIKE_STEER_FROM && frame < SCRIPT_BIKE_STEER_TO) keys |= KEY_RIGHT;
 #endif
 #ifdef SCRIPT_X_AT
             if (frame >= SCRIPT_X_AT && frame < SCRIPT_X_AT + 90 && (frame % 15) == 0) keys |= KEY_X;

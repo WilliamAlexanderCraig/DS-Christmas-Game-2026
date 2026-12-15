@@ -38,7 +38,8 @@ enum {
     NET_F_ATTACK = 1 << 2,
     NET_F_CARRY  = 1 << 3,
     NET_F_DEAD   = 1 << 4,
-    NET_F_MOVING = 1 << 5           /* the body moved last frame (eases the walk blend: idle <-> walk) */
+    NET_F_MOVING = 1 << 5,          /* the body moved last frame (eases the walk blend: idle <-> walk) */
+    NET_F_RIDE   = 1 << 6           /* on the motorbike: drawn as a rider on a bike instead of walking */
 };
 
 /* STATE aux: which scene, and where the sender's jump layer and swing are, so the far side plays the same clips at the
