@@ -419,9 +419,10 @@ static int itemScene = SC_MEADOW;                /* which scene the crate is in 
    The sword stands in the ground near the start: B takes it and X swings it (further and harder than the punch).
    The rune stone lies on the hill's second tier: B picks it up, and B at the stone mantle by the door sets it in
    the socket, which unlocks the door for good. One hand at a time: the crate, the sword or the stone. */
-static int   swordState;                 /* 0 standing in the ground, 1 in the hand */
+static int   swordState;                 /* 0 on the ground, 1 in the hand */
+static int   swordStuck = 1;             /* 0 = lying where it fell, 1 = planted point-down (as it is found) */
 static int   swordScene = SC_MEADOW;
-static float swx = SWORD_X, swz = SWORD_Z;
+static float swx = SWORD_X, swz = SWORD_Z, swy = 0.0f, svy = 0.0f;
 static int   pieceState;                 /* 0 on the ground, 1 carried, 2 set in the mantle */
 static int   pieceScene = SC_MEADOW;
 static float pcx = PIECE_X, pcz = PIECE_Z, pcy = 1.4f + PIECE_R;
@@ -1307,8 +1308,9 @@ static int interactTarget(void) {
 /* put the sword down at your feet, standing the way it was found */
 static void dropSword(void) {
     float fx = (float)cosLerp(yawI) / 4096.0f, fz = (float)sinLerp(yawI) / 4096.0f;
-    swordState = 0; swordScene = scene;
+    swordState = 0; swordScene = scene; swordStuck = 0;
     swx = px + fx * 0.55f; swz = pz + fz * 0.55f;
+    swy = py + 0.75f; svy = 0.0f;                    /* it leaves the hand at hand height and falls */
     say("sword down", 50);
 }
 static void dropPiece(void) {
@@ -1489,17 +1491,40 @@ static void drawSwordMesh(void) {
     boxPart(0.0f,  0.75f, 0.0f, 0.06f, 0.08f, 0.03f, 236, 242, 248);   /* point */
 }
 
-/* the sword where it was left: hilt up, the point in the ground, leaning a little */
+/* The sword where it is: planted point-down (as it is found) or lying flat where it fell. The mesh runs from the pommel
+   (local -0.16) to the point (local +0.83), so the planted pose flips it over and lifts it by 0.73 to bury the point. */
+#define SWORD_PLANT 0.73f
+#define SWORD_REST  0.06f
 static void drawSwordWorld(void) {
-    float g = groundAt(swx, swz, 99.0f);
-    if (g < -90.0f) g = 0.0f;
     glPushMatrix();
-    glTranslatef(swx, g, swz);
-    glRotateYi(6000);
-    glRotateXi(-1700);
-    glTranslatef(0.0f, 0.92f, 0.0f);      /* the point sits just under the ground */
+    if (swordStuck) {
+        float g = groundAt(swx, swz, 99.0f);
+        if (g < -90.0f) g = 0.0f;
+        glTranslatef(swx, g + SWORD_PLANT, swz);
+        glRotateYi(6000);
+        glRotateXi(16384);                 /* the blade points down */
+    } else {
+        glTranslatef(swx, swy, swz);
+        glRotateYi(6000);
+        glRotateXi(8192);                  /* 90 degrees: the blade lies along the ground */
+        glRotateZi(700);
+    }
     drawSwordMesh();
     glPopMatrix(1);
+}
+
+/* gravity for the dropped sword: the same pull and bounce as the crate */
+static void updateSword(void) {
+    if (swordState != 0 || swordStuck) return;
+    float g = groundAt(swx, swz, swy + 0.30f);
+    if (g < -90.0f) g = 0.0f;
+    if (swy <= g + SWORD_REST && svy <= 0.0f) { swy = g + SWORD_REST; svy = 0.0f; return; }
+    svy -= GRAVITY * 1.2f;
+    swy += svy;
+    if (swy <= g + SWORD_REST) {
+        swy = g + SWORD_REST;
+        svy = (svy < -0.02f) ? -svy * 0.35f : 0.0f;
+    }
 }
 
 /* the rune stone: a tilted crystal that turns where it lies */
@@ -1509,9 +1534,9 @@ static void drawCrystal(float x, float y, float z, int spin) {
     glRotateYi(spin);
     glRotateZi(8000);
     glRotateXi(3600);
-    boxPart(0.0f, -0.17f, 0.0f, 0.30f, 0.34f, 0.30f, 120, 208, 255);
+    boxPart(0.0f, -0.17f, 0.0f, 0.30f, 0.34f, 0.30f, 150, 222, 255);
     glRotateZi(16000);
-    boxPart(0.0f, -0.08f, 0.0f, 0.14f, 0.16f, 0.14f, 232, 250, 255);   /* a bright core */
+    boxPart(0.0f, -0.09f, 0.0f, 0.17f, 0.18f, 0.17f, 248, 252, 255);   /* a bright core */
     glPopMatrix(1);
 }
 
@@ -1549,6 +1574,17 @@ static void drawCharacter(float x, float y, float z, int yaw, const SkelMix *mix
         glScalef(0.32f / SKEL_SCALE, 0.32f / SKEL_SCALE, 0.32f / SKEL_SCALE);
         Box cb = {0, 0, 1, 1, 0.5f, 1.0f, 226, 196, 96};
         drawBox(&cb);
+        glPopMatrix(1);
+    }
+    if (pieceState == 1) {
+        /* the rune stone, carried: a child of the same hand, so it swings with the walk */
+        m4x3 hm;
+        skelHandMix(mix, &hm);
+        glPushMatrix();
+        glMultMatrix4x3(&hm);
+        glTranslatef(HELD_OFF_X, HELD_OFF_Y + 0.06f, HELD_OFF_Z);
+        glScalef(1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE, 1.0f / SKEL_SCALE);
+        drawCrystal(0.0f, 0.0f, 0.0f, 0);
         glPopMatrix(1);
     }
     if (swordState == 1) {
@@ -3109,6 +3145,7 @@ int main(void) {
         updateWorld();
         updatePlayer();
         updateItem();
+        updateSword();
         if (throwReleaseNow) {
             if (attackPending) resolveAttack();
             else if (held) releaseCrate();
