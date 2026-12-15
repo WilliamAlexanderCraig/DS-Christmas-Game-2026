@@ -239,113 +239,102 @@ def main():
     if args.keep:
         keep = np.array(json.load(open(args.keep)), np.float32).reshape(-1, 4)
         print(f"keep regions: {len(keep)}")
-    scattered = 0
-    flat_degenerate = 0
-    for t in range(len(idx)):
-        c = C.sample_colours(src, uv[idx[t]], n=7).astype(np.float32)
-        med = np.median(c, 0)
-        spread = float(np.percentile(np.abs(c - med).max(1), 90))
-        # a triangle whose UV corners are scattered across the atlas cannot be rasterised as one island (the per-corner
-        # UV transfer leaves a few seam triangles like that): give it one flat colour instead of a broken island
-        span = float((uv[idx[t]].max(0) - uv[idx[t]].min(0)).max())
-        uvt = uv[idx[t]]
-        area = abs((uvt[1, 0] - uvt[0, 0]) * (uvt[2, 1] - uvt[0, 1]) - (uvt[2, 0] - uvt[0, 0]) * (uvt[1, 1] - uvt[0, 1])) * 0.5
-        if area < 1e-7:
-            flat_degenerate += 1                                    # no UV area to texture: one colour is all it can be
-            detail[t] = False
-        elif keep is not None:
-            bary = np.array([[i / 4, j / 4, 1 - i / 4 - j / 4] for i in range(5) for j in range(5 - i)], np.float32)
+
+    # ---------- keep mode: the marked rectangles ARE the texture. Each one is cropped out of the source atlas and the
+    # crops are packed as rectangles, so the pixels inside a region stay exactly as authored - no islands, no seams.
+    if keep is not None:
+        T = args.tex
+        SW = 8
+        pal = merge_palette([C.sample_colours(src, uv[idx[t]], n=7).astype(np.float32).mean(0)
+                             for t in range(len(idx))], 10, args.maxpal)
+        per_row = T // SW
+        pal_rows = (len(pal) + per_row - 1) // per_row
+        pal_h = pal_rows * SW
+        band_h = T - pal_h
+        bary = np.array([[i / 4, j / 4, 1 - i / 4 - j / 4] for i in range(5) for j in range(5 - i)], np.float32)
+        rect_of = -np.ones(len(idx), np.int32)
+        for t in range(len(idx)):
             q = bary @ uv[idx[t]]
             inside = ((q[:, None, 0] >= keep[None, :, 0]) & (q[:, None, 0] <= keep[None, :, 2]) &
-                      (q[:, None, 1] >= keep[None, :, 1]) & (q[:, None, 1] <= keep[None, :, 3])).any(1)
-            detail[t] = bool(inside.mean() > 0.25)
-        elif span > 0.15:
-            scattered += 1
-            detail[t] = False
-        else:
-            detail[t] = spread > args.tol
-        flat_col[t] = med
-    print(f"  {scattered} triangles have scattered UVs, {flat_degenerate} have no UV area (all flat-coloured)")
-    print(f"low-poly: {int((~detail).sum())} flat, {int(detail.sum())} detail of {len(idx)} triangles")
-
-    # --- palette for the flat triangles
-    pal = merge_palette(flat_col[~detail], 8, args.maxpal)
-    print(f"palette: {len(pal)} colours")
-    tri_pal = np.zeros(len(idx), np.int32)
-    for t in np.nonzero(~detail)[0]:
-        tri_pal[t] = int(np.argmin(np.abs(pal - flat_col[t]).sum(1)))
-
-    # --- detail islands: union-find over shared vertex indices among detail triangles
-    dt = np.nonzero(detail)[0]
-    parent = {int(t): int(t) for t in dt}
-    def find(a):
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]; a = parent[a]
-        return a
-    def union(a, b):
-        ra, rb = find(a), find(b)
-        if ra != rb:
-            parent[rb] = ra
-    by_vert = {}
-    for t in dt:
-        for v in idx[t]:
-            by_vert.setdefault(int(v), []).append(int(t))
-    for v, ts in by_vert.items():
-        for t2 in ts[1:]:
-            union(ts[0], t2)
-    groups = {}
-    for t in dt:
-        groups.setdefault(find(int(t)), []).append(int(t))
-    islands = list(groups.values())
-    print(f"detail islands: {len(islands)}")
-
-    # --- swatch strip at the bottom: 8x8 each, 16 per row
-    T = args.tex
-    dmin = args.detail_min or T * 16
-    SW = 8
-    per_row = T // SW
-    pal_rows = (len(pal) + per_row - 1) // per_row
-    pal_h = pal_rows * SW
-    band_top = T - pal_h
-
-    # --- search the highest density that fits
-    best = None
-    s = dmin
-    while s >= 24:
-        masks, bufs, los, sizes = [], [], [], []
-        for isl in islands:
-            buf, msk, lo = C.raster_island(isl, uv, idx, src, s)
-            if not msk.any():
-                masks.append(np.zeros((1, 1), bool)); bufs.append(np.zeros((1, 1, 3), np.uint8))
-                los.append(lo); sizes.append((1, 1)); continue
-            ys, xs = np.nonzero(msk)
-            y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
-            sub = msk[y0:y1, x0:x1]
-            bsub, sub = dilate_colour(buf[y0:y1, x0:x1], sub, 2)
-            masks.append(sub); bufs.append(bsub)
-            los.append(lo + np.array([x0, y0]) / s); sizes.append(sub.shape[::-1])
-        place = pack_masks_pixel(masks, T, band_top)
-        if place is not None:
-            best = (s, masks, bufs, los, sizes, place)
-            break
-        s = int(s * 0.9)
-    if best is None:
-        raise SystemExit("detail does not fit even at 24 texels/UV - raise --tex")
-    s, masks, bufs, los, sizes, place = best
-    used = sum(int(m.sum()) for m in masks)
-    print(f"detail packed at {s} texels/UV, {used} texels of {T*band_top} in the detail band "
-          f"({100.0*used/(T*band_top):.0f}% fill), plain 128 downscale would be {T} texels/UV")
-
-    atlas = np.zeros((T, T, 3), np.float32)
-    for y in range(pal_h):
-        for x in range(T):
-            pi = (y // SW) * per_row + (x // SW)
-            if pi < len(pal):
-                atlas[T - pal_h + y, x] = pal[pi]
-    for i, (x, y) in enumerate(place):
-        hh, ww = masks[i].shape
-        sub = atlas[y:y + hh, x:x + ww]
-        sub[masks[i]] = bufs[i][masks[i]]
+                      (q[:, None, 1] >= keep[None, :, 1]) & (q[:, None, 1] <= keep[None, :, 3]))
+            frac = inside.mean(0)
+            j = int(np.argmax(frac))
+            if frac[j] > 0.3:
+                rect_of[t] = j
+        detail = rect_of >= 0
+        print(f"keep mode: {int(detail.sum())} triangles textured, {int((~detail).sum())} flat")
+        areas = (keep[:, 2] - keep[:, 0]) * (keep[:, 3] - keep[:, 1])
+        f = float(np.sqrt(0.92 * T * band_h / areas.sum())) * 1.45   # start above the area estimate and walk down
+        placed, sizes = None, None
+        while f > 8:
+            sizes = [(max(2, int(round((keep[i, 2] - keep[i, 0]) * f))), max(2, int(round((keep[i, 3] - keep[i, 1]) * f))))
+                     for i in range(len(keep))]
+            placed = C.pack_masks(sizes, T, band_h, pad=1)
+            if placed is not None:
+                break
+            f *= 0.9
+        if placed is None:
+            raise SystemExit("keep regions do not fit - raise --tex")
+        print(f"keep mode: {len(keep)} crops packed at {f:.0f} texels/UV "
+              f"({100.0*areas.sum()*f*f/(T*band_h):.0f}% of the detail band)")
+        atlas = np.zeros((T, T, 3), np.float32)
+        for y in range(pal_h):
+            for x in range(T):
+                pi = (y // SW) * per_row + (x // SW)
+                if pi < len(pal):
+                    atlas[T - pal_h + y, x] = pal[pi]
+        sh, sw = src.shape[:2]
+        for i in range(len(keep)):
+            x, y = placed[i]; w, h = sizes[i]
+            x0 = int(round(keep[i, 0] * (sw - 1))); x1 = max(x0 + 1, int(round(keep[i, 2] * (sw - 1))))
+            y0 = int(round(keep[i, 1] * (sh - 1))); y1 = max(y0 + 1, int(round(keep[i, 3] * (sh - 1))))
+            crop = Image.fromarray(np.clip(src[y0:y1, x0:x1], 0, 255).astype(np.uint8)).resize((w, h), Image.LANCZOS)
+            atlas[y:y + h, x:x + w] = np.asarray(crop).astype(np.float32)
+        tri_pal = np.zeros(len(idx), np.int32)
+        for t in np.nonzero(~detail)[0]:
+            c = C.sample_colours(src, uv[idx[t]], n=5).astype(np.float32).mean(0)
+            tri_pal[t] = int(np.argmin(np.abs(pal - c).sum(1)))
+        key_map, src_v, kind = {}, [], []
+        new_idx = np.zeros_like(idx)
+        for t in range(len(idx)):
+            k = int(rect_of[t]) if detail[t] else -1 - int(tri_pal[t])
+            for c in range(3):
+                v = int(idx[t, c])
+                key = (v, k)
+                ni = key_map.get(key)
+                if ni is None:
+                    ni = len(src_v); key_map[key] = ni; src_v.append(v); kind.append(k)
+                new_idx[t, c] = ni
+        src_v = np.array(src_v, np.int64)
+        pos2, nrm2, jts2, wts2 = pos[src_v], nrm[src_v], jts[src_v], wts[src_v]
+        uv2 = np.zeros((len(src_v), 2), np.float32)
+        for n, k in enumerate(kind):
+            if k < 0:
+                pi = -1 - k
+                uv2[n] = (((pi % per_row) * SW + SW / 2) / T,
+                          (T - pal_h + (pi // per_row) * SW + SW / 2) / T)
+            else:
+                x, y = placed[k]
+                lo = keep[k, :2]; hi = keep[k, 2:]
+                uvv = np.clip(uv[src_v[n]], lo, hi)
+                uv2[n] = ((uvv - lo) * f + np.array([x, y]) + 0.5) / T
+        print(f"vertices: {len(pos)} -> {len(src_v)} (UV splits)")
+        atlas_img = Image.fromarray(np.clip(atlas, 0, 255).astype(np.uint8))
+        img_path = "/tmp/pack_atlas_tex.png"
+        atlas_img.save(img_path)
+        write_glb(js, b, args.out, pos2, nrm2, uv2, jts2, wts2, new_idx, img_path)
+        print(f"wrote {args.out} ({os.path.getsize(args.out)/1024:.0f} KB)")
+        atlas_img.resize((T * 3, T * 3), Image.NEAREST).save(args.out.replace(".glb", "_atlas.png"))
+        if args.render:
+            yaws = (3.30, 3.95, 0.40, 2.60)
+            W = 300 * len(yaws)
+            sheet = Image.new("RGB", (W, 620), (24, 27, 34))
+            for k2, y in enumerate(yaws):
+                sheet.paste(R.render(pos, uv, idx, Image.fromarray(np.clip(tex_old, 0, 255).astype(np.uint8)), size=300, yaw=y, pitch=0.10), (300 * k2, 0))
+                sheet.paste(R.render(pos2, uv2, new_idx, atlas_img, size=300, yaw=y, pitch=0.10), (300 * k2, 310))
+            sheet.save(args.render)
+            print("render ->", args.render)
+        return
 
     # --- one vertex per (vertex, destination): a vertex shared by two islands (or by a flat triangle with another
     # palette entry) cannot carry two UVs, and letting the last write win is what tore the seam triangles apart.
