@@ -169,6 +169,65 @@ static void testTimeoutAndRejoin(Sim *s) {
     CHECK(s->a.joins >= 2, "rejoin not counted (%d)", s->a.joins);
 }
 
+/* The logging hook (netlog.h): every packet sent, received and dropped, and every join / leave, must reach it exactly once. */
+typedef struct { int n[16]; int txByType[8]; } LogCount;
+static void countHook(void *ctx, int kind, const NetPkt *p) {
+    LogCount *c = ctx;
+    if (kind >= 0 && kind < 16) c->n[kind]++;
+    if (kind == NET_L_TX && p && p->type < 8) c->txByType[p->type]++;
+    if (kind == NET_L_DROP_BAD) CHECK(p == 0, "a BAD drop carries no packet");
+    else if (kind != NET_L_TXFAIL) CHECK(p != 0, "hook kind %d with no packet", kind);
+}
+static void testLogHook(Sim *s) {
+    simInit(s);
+    LogCount ca, cb; memset(&ca, 0, sizeof ca); memset(&cb, 0, sizeof cb);
+    netSetLog(&s->a, countHook, &ca); netSetLog(&s->b, countHook, &cb);
+    s->l2.ab.loss = 10; s->l2.ba.loss = 10;
+    simRun(s, 4000, 5);
+    {   /* a stale STATE (3 behind the last one B heard) must be reported as an 'old' drop */
+        NetPkt old = { NET_STATE, (uint8_t)(s->b.peer[0].lastSeq - 3), 0, 0, 0, 0, 0, 0, 0 };
+        uint8_t ob[NET_PKT_BYTES]; netPack(&old, ob);
+        s->l2.ab.n = 0; Ctx oc = { &s->l2, 0 }; send_cb(ob, NET_PKT_BYTES, &oc);
+        int was = cb.n[NET_L_DROP_OLD]; simRun(s, 10, 5);
+        CHECK(cb.n[NET_L_DROP_OLD] == was + 1, "a stale STATE was not reported as an old drop (%d -> %d)", was, cb.n[NET_L_DROP_OLD]);
+    }
+    netSendEvent(&s->a, 3, 1, 0);                             /* events: 4 copies, the receiver drops 3 as repeats */
+    simRun(s, 400, 5);
+    for (int k = 0; k < 2; k++) {
+        Net *n = k ? &s->b : &s->a; LogCount *c = k ? &cb : &ca;
+        CHECK(c->n[NET_L_TX] == (int)n->pktsTx, "side %d: TX hook %d vs pktsTx %u", k, c->n[NET_L_TX], n->pktsTx);
+        CHECK(c->n[NET_L_RX] == (int)n->pktsRx, "side %d: RX hook %d vs pktsRx %u", k, c->n[NET_L_RX], n->pktsRx);
+        int drops = c->n[NET_L_DROP_OLD] + c->n[NET_L_DROP_SELF] + c->n[NET_L_DROP_ROLE] + c->n[NET_L_DROP_BAD];
+        CHECK(drops == (int)n->pktsDropped, "side %d: drop hooks %d vs pktsDropped %u", k, drops, n->pktsDropped);
+        CHECK(c->n[NET_L_DROP_DUPEV] == (int)n->evDup, "side %d: dupev hooks %d vs evDup %u", k, c->n[NET_L_DROP_DUPEV], n->evDup);
+        CHECK(c->n[NET_L_JOIN] == n->joins && n->joins == 1, "side %d: JOIN hook %d, joins %d", k, c->n[NET_L_JOIN], n->joins);
+    }
+    CHECK(cb.n[NET_L_DROP_DUPEV] >= 1, "the 3 repeated event copies were not reported as dupev (%d)", cb.n[NET_L_DROP_DUPEV]);
+    CHECK(ca.txByType[NET_EVENT] == 4 || ca.txByType[NET_EVENT] == 1 + NET_EVENT_REPEATS, "event copies sent %d", ca.txByType[NET_EVENT]);
+    /* silence -> a LEAVE timeout is reported exactly once; a BYE (below) is reported as a BYE */
+    s->l2.ab.loss = s->l2.ba.loss = 100; s->l2.ab.n = s->l2.ba.n = 0;
+    simRun(s, 2500, 5);
+    CHECK(ca.n[NET_L_TIMEOUT] == 1 && ca.n[NET_L_BYE] == 0, "timeout hook %d, bye hook %d", ca.n[NET_L_TIMEOUT], ca.n[NET_L_BYE]);
+    s->l2.ab.loss = s->l2.ba.loss = 0;
+    simRun(s, 1500, 5);
+    NetPkt bye = { NET_BYE, 250, 1, 0, 0, 0, 0, 0, 0 };
+    uint8_t buf[NET_PKT_BYTES]; netPack(&bye, buf); s->l2.ab.n = 0;
+    Ctx c = { &s->l2, 1 };
+    send_cb(buf, NET_PKT_BYTES, &c);
+    simRun(s, 20, 5);
+    CHECK(ca.n[NET_L_BYE] == 1, "BYE hook %d", ca.n[NET_L_BYE]);
+    CHECK(ca.n[NET_L_TIMEOUT] + ca.n[NET_L_BYE] == s->a.leaves, "leave hooks %d vs leaves %d", ca.n[NET_L_TIMEOUT] + ca.n[NET_L_BYE], s->a.leaves);
+    /* a short frame is reported as BAD, with no packet */
+    uint8_t shortf[5] = { 1, 2, 3, 4, 5 };
+    int before = ca.n[NET_L_DROP_BAD];
+    memcpy(s->l2.ba.p[0].data, shortf, 5); s->l2.ba.p[0].len = 5; s->l2.ba.p[0].at = 0; s->l2.ba.n = 1;
+    simRun(s, 5, 5);
+    CHECK(ca.n[NET_L_DROP_BAD] == before + 1, "short frame not reported as BAD");
+    /* the hook may be removed again */
+    netSetLog(&s->a, 0, 0); int tx = ca.n[NET_L_TX]; simRun(s, 200, 5);
+    CHECK(ca.n[NET_L_TX] == tx, "hook still called after netSetLog(NULL)");
+}
+
 static void testBye(Sim *s) {
     simInit(s);
     simRun(s, 1000, 5);
@@ -385,6 +444,7 @@ int main(void) {
     testReorder(&s);
     testTimeoutAndRejoin(&s);
     testBye(&s);
+    testLogHook(&s);
     testBandwidth(&s);
     testEvents(&s);
     testOneSidedStart(&s);

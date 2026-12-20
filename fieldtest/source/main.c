@@ -34,6 +34,7 @@
 #include "net.h"
 #include "peer.h"
 #include "nifi.h"
+#include "netlog.h"
 #include "gait.h"
 #include "bike.h"
 #include "bikephys.h"
@@ -2509,6 +2510,12 @@ static void mpTick(void) {
     }
     handleNetEvents();
     PH(5);
+    {   /* the flight recorder (netlog.h): SELECT puts a MARK in the file, "the problem was just now" */
+        static u32 prevSel;
+        u32 sel = keys & KEY_SELECT;
+        nlogFrame(&mpNet, frame, sel && !prevSel);
+        prevSel = sel;
+    }
 }
 
 #ifdef SCRIPT_MPLOOP
@@ -2574,11 +2581,14 @@ static int fcRecv(void *buf, int cap, void *ctx) {
 static const NetLink fakeHostLink = { fcSend, fcRecv, 0 };
 #endif
 
+static uint64_t nlogClockUs(void);                          /* defined with the frame-rate meter */
 static void mpBegin(int role, const NetLink *link) {
     if (mpOn) return;
     guest.live = 0; guest.have = 0; guestScene = SC_MEADOW; guestSeq = -1; guestAnimLive = 0; guestFlags = 0;
     enemyPeer.have = 0; enemyRemoteSeq = -1;
     netInit(&mpNet, link, role, (uint32_t)frame * 16u);
+    nlogOpen(role, nlogClockUs, frame);                   /* the SD-card log of this session (a no-op without a card / on devkitPro) */
+    nlogAttach(&mpNet);
     /* player 1 (the host) is always the original colours and player 2 (the client) always teal, on BOTH consoles */
     skelSetPlayerPalette(role == NET_ROLE_HOST ? SKEL_PAL_ORIGINAL : SKEL_PAL_TEAL);
     guestPalette = role == NET_ROLE_HOST ? SKEL_PAL_TEAL : SKEL_PAL_ORIGINAL;
@@ -2855,6 +2865,8 @@ static u32 hudKey(int r) {
 #endif
 #ifdef NIFI_STATS
     case 2:  return mpOn ? (0x80000000u | (u32)(frame >> 4)) : 0;
+#else
+    case 2:  return (mpOn && nlogStatus() != NLOG_OFF) ? (0x80000000u | (u32)nlogStatus() | ((nlogBytes() >> 10) << 4) | ((u32)(nlogLost() > 0) << 3)) : 0;
 #endif
     case 4: case 5: return texBytes * 7u + (u32)scene * 131u + loadTicks;
     case 14: return riding ? (2u + (u32)(bp.pitch > 0)) : (pa.sprintBlend > 2048 || sprintLatch) ? 1u : 0u;
@@ -2909,6 +2921,14 @@ static void hudPrint(int r) {
 #endif
 #ifdef NIFI_STATS
     case 2:  if (mpOn) iprintf("\x1b[2;1H\x1b[33m%-31s", nifiStatLine()); break;
+#else
+    case 2:  if (mpOn && nlogStatus() != NLOG_OFF) {                  /* the SD-card log: which file, how much (SELECT = mark) */
+                 char lb[24];                                       /* at most 18 columns: the X-button label starts at column 19 */
+                 if (nlogStatus() == NLOG_OK) snprintf(lb, sizeof lb, "log %.8s %uK%s", nlogName(), (unsigned)(nlogBytes() >> 10), nlogLost() ? "!" : "");
+                 else snprintf(lb, sizeof lb, "%s", nlogStatus() == NLOG_NOSD ? "log: no SD card" : "log: card error");
+                 iprintf("\x1b[2;1H\x1b[35m%-18s", lb);
+             }
+             break;
 #endif
     case 13: iprintf("\x1b[13;1H\x1b[37mu%d.%d c%d.%d w%d.%d o%d.%d ", T10(profShow[PF_UPD]), T10(profShow[PF_CAM]), T10(profShow[PF_WORLD]), T10(profShow[PF_OTHER])); break;
     case 4:  iprintf("\x1b[4;19H\x1b[37mtex %3dK  ", (int)(texBytes >> 10)); break;
@@ -3017,6 +3037,7 @@ static u32 fpsTicks(void) {
     do { hi = TIMER_DATA(1); lo = TIMER_DATA(0); } while (hi != TIMER_DATA(1));
     return (hi << 16) | lo;
 }
+static uint64_t nlogClockUs(void) { return (uint64_t)fpsTicks() * 1000000ull / 32728ull; }
 static void fpsTick(void) {
     static u32 t0; static int n;
     n++;
@@ -3467,6 +3488,7 @@ static void loadScene(int id, float ax, float az, int ayaw) {
     }
     if (id == SC_ARENA) gruntsEnter();
     if (id == SC_TOWER) towerEnter();
+    if (mpOn) nlogNote("scene %d", id);
     spawnX = sceneSpawn[id][0]; spawnZ = sceneSpawn[id][1]; spawnYaw = (int)sceneSpawn[id][2];
     if (id == SC_MEADOW && !bikePlaced) { bikePlaceNear(-2.4f, 2.6f, 8192); bikePlaced = 1; }      /* its home: beside the start, side-on to the camera */
     px = ax; pz = az; py = 0.0f; vy = 0.0f; standBox = -1; grounded = 1; jumpsLeft = 2;
@@ -3771,6 +3793,9 @@ int main(void) {
 #endif
             if (frame > SCRIPT_FREEZE_AT) { drawHud(); swiWaitForVBlank(); continue; }
         }
+#endif
+#ifdef SCRIPT_SELECT_AT
+        if (frame >= SCRIPT_SELECT_AT && frame < SCRIPT_SELECT_AT + 3) keys |= KEY_SELECT;     /* test: a MARK in the session log */
 #endif
         /* edge-detect our own mask: touch presses are injected here, so
            libnds' keysDown() would never see them */

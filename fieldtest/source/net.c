@@ -43,6 +43,9 @@ void netSetLink(Net *n, const NetLink *link) {
     else memset(&n->link, 0, sizeof(n->link));
 }
 
+void netSetLog(Net *n, NetLogFn fn, void *ctx) { n->log = fn; n->logCtx = ctx; }
+#define NLOG(n, k, p) do { if ((n)->log) (n)->log((n)->logCtx, (k), (p)); } while (0)
+
 void netInit(Net *n, const NetLink *link, int role, uint32_t nowMs) {
     memset(n, 0, sizeof(*n));
     netSetLink(n, link);
@@ -70,8 +73,9 @@ static int netSendPkt(Net *n, NetPkt *p) {
     if (!n->link.send) return 0;
     p->player = (uint8_t)n->player;
     netPack(p, buf);
-    if (n->link.send(buf, NET_PKT_BYTES, n->link.ctx) < 0) return 0;
+    if (n->link.send(buf, NET_PKT_BYTES, n->link.ctx) < 0) { NLOG(n, NET_L_TXFAIL, p); return 0; }
     n->pktsTx++;
+    NLOG(n, NET_L_TX, p);
     return 1;
 }
 
@@ -117,21 +121,22 @@ void netSendEvent(Net *n, int eventId, int aux, uint32_t nowMs) {
 
 /* ---- receive ------------------------------------------------------------------------------------- */
 static void netAccept(Net *n, const NetPkt *p, uint32_t nowMs) {
-    if (p->player == n->player || p->player >= NET_MAX_PLAYERS) { n->pktsDropped++; return; }
+    if (p->player == n->player || p->player >= NET_MAX_PLAYERS) { n->pktsDropped++; NLOG(n, NET_L_DROP_SELF, p); return; }
     if (p->type == NET_ENEMY) {                                       /* the host's enemy: only a client listens */
-        if (n->role != NET_ROLE_CLIENT || p->player != 0) { n->pktsDropped++; return; }
+        if (n->role != NET_ROLE_CLIENT || p->player != 0) { n->pktsDropped++; NLOG(n, NET_L_DROP_ROLE, p); return; }
         if (n->enemyHave) {
             int8_t d = (int8_t)(uint8_t)(p->seq - n->enemySeq);
-            if (d <= 0) { n->pktsDropped++; return; }                 /* old or duplicate */
+            if (d <= 0) { n->pktsDropped++; NLOG(n, NET_L_DROP_OLD, p); return; }   /* old or duplicate */
         }
         n->enemyIn = *p; n->enemySeq = p->seq; n->enemyMs = nowMs; n->enemyHave = 1;
         n->pktsRx++;
+        NLOG(n, NET_L_RX, p);
         return;
     }
     if (p->type == NET_EVENT) {                                       /* events are not state: queue and go */
         uint16_t key = (uint16_t)((p->player << 8) | p->seq);
         for (int i = 0; i < NET_EVENT_SEEN && i < n->evSeenN; i++)
-            if (n->evSeen[i] == key && (uint32_t)(nowMs - n->evSeenAt[i]) < NET_EVENT_SEEN_MS) { n->evDup++; return; }   /* a repeat */
+            if (n->evSeen[i] == key && (uint32_t)(nowMs - n->evSeenAt[i]) < NET_EVENT_SEEN_MS) { n->evDup++; NLOG(n, NET_L_DROP_DUPEV, p); return; }   /* a repeat */
         n->evSeen[n->evSeenN % NET_EVENT_SEEN] = key;
         n->evSeenAt[n->evSeenN % NET_EVENT_SEEN] = nowMs;
         n->evSeenN++;
@@ -146,24 +151,28 @@ static void netAccept(Net *n, const NetPkt *p, uint32_t nowMs) {
             n->evHead = next;
         }
         n->pktsRx++;
+        NLOG(n, NET_L_RX, p);
         return;
     }
     NetPeer *peer = &n->peer[p->player];
     if (peer->have && p->type != NET_HELLO && p->type != NET_BYE) {
         int8_t d = (int8_t)(uint8_t)(p->seq - peer->lastSeq);
-        if (d <= 0) { n->pktsDropped++; return; }                    /* old or duplicate: drop */
+        if (d <= 0) { n->pktsDropped++; NLOG(n, NET_L_DROP_OLD, p); return; }   /* old or duplicate: drop */
     }
     peer->prev = peer->cur;
     peer->cur = *p;
     peer->lastSeq = p->seq;
     peer->lastMs = nowMs;
     peer->have = 1;
+    int justJoined = !peer->live;
     if (!peer->live) {
         peer->live = 1;
         n->joins++;
         n->state = NET_JOINED;
     }
     n->pktsRx++;
+    NLOG(n, NET_L_RX, p);
+    if (justJoined) NLOG(n, NET_L_JOIN, p);
 }
 
 int netPoll(Net *n, uint32_t nowMs) {
@@ -173,13 +182,14 @@ int netPoll(Net *n, uint32_t nowMs) {
         int len = n->link.recv(buf, sizeof(buf), n->link.ctx);
         NetPkt p;
         if (len <= 0) break;
-        if (!netUnpack(buf, len, &p)) { n->pktsDropped++; continue; }
+        if (!netUnpack(buf, len, &p)) { n->pktsDropped++; NLOG(n, NET_L_DROP_BAD, 0); continue; }
         if (p.type == NET_BYE) {
             if (p.player < NET_MAX_PLAYERS && p.player != n->player && n->peer[p.player].live) {
                 n->peer[p.player].live = 0;
                 n->peer[p.player].have = 0;
                 n->enemyHave = 0;
                 n->leaves++;
+                NLOG(n, NET_L_BYE, &p);
                 if (n->role == NET_ROLE_CLIENT) n->state = NET_WAIT;  /* the host left: show "waiting" */
                 else n->state = NET_WAIT;
             }
@@ -197,6 +207,7 @@ int netPoll(Net *n, uint32_t nowMs) {
             peer->have = 0;
             n->enemyHave = 0;
             n->leaves++;
+            NLOG(n, NET_L_TIMEOUT, &peer->cur);
             if (n->role == NET_ROLE_CLIENT) n->state = NET_WAIT;
             else if (netPeerCount(n) == 0) n->state = NET_WAIT;
         }

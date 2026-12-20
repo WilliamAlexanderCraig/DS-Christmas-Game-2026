@@ -99,8 +99,26 @@ typedef struct {
     NetPkt   cur, prev;             /* two samples, for interpolation */
 } NetPeer;
 
+/* An optional logging hook (see netlog.h): called for every packet sent, received or dropped and for join/leave, so a
+   session can be reconstructed afterwards. NULL (the default) costs one pointer test. It must not call back into net. */
+enum {
+    NET_L_TX = 1,        /* sent */
+    NET_L_TXFAIL,        /* the transport refused it */
+    NET_L_RX,            /* received and used */
+    NET_L_DROP_OLD,      /* older than (or a repeat of) the last one from that player */
+    NET_L_DROP_SELF,     /* our own id, or an id that cannot exist */
+    NET_L_DROP_ROLE,     /* an ENEMY packet that this side must not accept */
+    NET_L_DROP_BAD,      /* too short to be a packet (p is NULL) */
+    NET_L_DROP_DUPEV,    /* a repeated copy of an EVENT already seen */
+    NET_L_JOIN,          /* a peer became live (p = its first packet) */
+    NET_L_BYE,           /* a peer said goodbye */
+    NET_L_TIMEOUT        /* a peer went silent for NET_TIMEOUT_MS */
+};
+typedef void (*NetLogFn)(void *ctx, int kind, const NetPkt *p);
+
 typedef struct {
     NetLink  link;
+    NetLogFn log;  void *logCtx;
     int      role;                  /* NET_ROLE_HOST or NET_ROLE_CLIENT */
     int      state;
     int      player;                /* my own id: 0 host, 1 client, ... */
@@ -146,5 +164,6 @@ int  netPeerCount(const Net *n);
 const NetPkt *netPeerState(const Net *n, int i);             /* latest sample, or NULL */
 uint32_t netPeerAgeMs(const Net *n, int i, uint32_t nowMs);  /* how old that sample is */
 void netSetLink(Net *n, const NetLink *link);
+void netSetLog(Net *n, NetLogFn fn, void *ctx);              /* after netInit (which clears it) */
 
 #endif
