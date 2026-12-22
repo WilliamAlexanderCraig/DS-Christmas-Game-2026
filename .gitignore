@@ -24,3 +24,6 @@ data/*.s
 !fieldtest/data/*.s
 fieldtest/include/script_cfg.h
 styles/include/script_cfg.h
+
+# puppychase: the baked character/bike data is a build input (regenerate with the bake scripts)
+!puppychase/data/*.s
