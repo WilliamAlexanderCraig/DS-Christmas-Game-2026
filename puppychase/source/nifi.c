@@ -39,7 +39,10 @@ static int nifiRole = NET_ROLE_HOST;
 static int nifiUp;                       /* beaconing (host) or associated (client) */
 static int nifiOn;                       /* Wifi_InitDefault succeeded */
 static int nifiScanning;
-static int nifiStall, nifiRestarts;       /* host watchdog */
+static int nifiStall;
+#ifdef NIFI_HOST_WATCHDOG
+static int nifiRestarts;                  /* host watchdog: only built when the watchdog is on */
+#endif
 static int nifiApSeen;                   /* consecutive polls the host's beacon has been in the AP list */
 static int nifiConnecting;               /* Wifi_ConnectOpenAP() was called and we are waiting for the association */
 static int nifiConnectFrames;
